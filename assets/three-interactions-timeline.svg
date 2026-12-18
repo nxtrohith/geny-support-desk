@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" role="img" aria-labelledby="tl-title tl-desc">
+  <title id="tl-title">Three Interactions, One Customer — Maya Patel</title>
+  <desc id="tl-desc">Customer journey timeline for Maya Patel across Interaction 1, Interaction 2, and Interaction 3.</desc>
+  <defs>
+    <style>
+      .bg { fill: #FAFAF8; }
+      .card { fill: #FFFFFF; stroke: #E5E5E5; stroke-width: 1.4; }
+      .card-teal { fill: #EDF6F5; stroke: #318C82; stroke-width: 1.4; }
+      .card-navy { fill: #EEF3F9; stroke: #203B63; stroke-width: 1.4; }
+      .kicker { font: 600 10.5px 'JetBrains Mono', monospace; fill: #203B63; letter-spacing: 0.07em; }
+      .kicker-teal { font: 600 10.5px 'JetBrains Mono', monospace; fill: #318C82; letter-spacing: 0.07em; }
+      .kicker-red { font: 600 10.5px 'JetBrains Mono', monospace; fill: #A63434; letter-spacing: 0.07em; }
+      .title { font: 700 17px 'Inter', sans-serif; fill: #171717; }
+      .node-title { font: 600 14px 'Inter', sans-serif; fill: #171717; }
+      .sub { font: 400 12px 'Inter', sans-serif; fill: #666666; }
+      .mono { font: 500 10.5px 'JetBrains Mono', monospace; fill: #333333; }
+      .line { fill: none; stroke: #203B63; stroke-width: 1.6; stroke-dasharray: 5 4; animation: dash 2s linear infinite; }
+      @keyframes dash { to { stroke-dashoffset: -18; } }
+      @media (prefers-reduced-motion: reduce) { .line { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="1120" height="470" class="bg" />
+  <text x="40" y="38" class="kicker">CROSS-SESSION CASE STUDY · CUSTOMER MAYA PATEL (cust_maya)</text>
+  <text x="40" y="64" class="title">Three Interactions Across Separate Support Sessions</text>
+
+  <line x1="180" y1="108" x2="940" y2="108" class="line" />
+  <circle cx="195" cy="108" r="7" fill="#203B63" />
+  <circle cx="560" cy="108" r="7" fill="#318C82" />
+  <circle cx="925" cy="108" r="7" fill="#203B63" />
+
+  <rect x="40" y="132" width="330" height="304" rx="6" class="card" />
+  <text x="64" y="162" class="kicker">INTERACTION 1 · CONV-001</text>
+  <text x="64" y="186" class="node-title">First Contact &amp; Failed Steps</text>
+  <text x="64" y="214" class="sub">1.2GB 4K ProRes uploads stall at ~60%</text>
+  <text x="64" y="232" class="sub">on Desktop v4.2.1 (macOS 14.5 M3).</text>
+  <rect x="64" y="252" width="282" height="58" rx="4" fill="#FBF0F0" stroke="#D9A3A3" />
+  <text x="76" y="274" class="kicker-red">FAILED STEPS LOGGED (ISS-1042)</text>
+  <text x="76" y="294" class="mono">RES-201: Clear cache · RES-202: Disable VPN</text>
+  <text x="64" y="338" class="kicker-teal">RETAINED TO HINDSIGHT</text>
+  <text x="64" y="360" class="mono">• MEM-101 Environment (v4.2.1 / macOS 14.5)</text>
+  <text x="64" y="380" class="mono">• MEM-102 Issue History (&gt;500MB stall)</text>
+  <text x="64" y="400" class="mono">• MEM-103, MEM-104 Failed Fix · MEM-105 Pref</text>
+
+  <rect x="395" y="132" width="330" height="304" rx="6" class="card-teal" />
+  <text x="419" y="162" class="kicker-teal">INTERACTION 2 · CONV-002</text>
+  <text x="419" y="186" class="node-title">Returns in New Session</text>
+  <text x="419" y="214" class="sub">"My large video uploads are still stalling</text>
+  <text x="419" y="232" class="sub">around 60%. What should I try next?"</text>
+  <rect x="419" y="252" width="282" height="68" rx="4" fill="#FFFFFF" stroke="#318C82" />
+  <text x="431" y="274" class="kicker-teal">WITH HINDSIGHT MEMORY ON</text>
+  <text x="431" y="294" class="mono">Skips cache clear &amp; VPN; recommends</text>
+  <text x="431" y="310" class="mono">Chunked Transfer (64MB) + HTTP/3 OFF</text>
+  <text x="419" y="346" class="kicker-teal">OUTCOME CONFIRMED</text>
+  <text x="419" y="368" class="mono">800MB upload finished cleanly → ISS-1042</text>
+  <text x="419" y="388" class="mono">marked Resolved + Verified Resolution saved</text>
+
+  <rect x="750" y="132" width="330" height="304" rx="6" class="card-navy" />
+  <text x="774" y="162" class="kicker">INTERACTION 3 · RELATED ISSUE</text>
+  <text x="774" y="186" class="node-title">Context-Aware Resolution</text>
+  <text x="774" y="214" class="sub">"Batch export to shared folders is hanging</text>
+  <text x="774" y="232" class="sub">on the same Mac. Could it be related?"</text>
+  <rect x="774" y="252" width="282" height="68" rx="4" fill="#FFFFFF" stroke="#203B63" />
+  <text x="786" y="274" class="kicker">RECALLS VERIFIED RESOLUTION (+0.20)</text>
+  <text x="786" y="294" class="mono">Links ISS-1042 macOS context; advises</text>
+  <text x="786" y="310" class="mono">Max Parallel Exports = 2 in Preferences</text>
+  <text x="774" y="346" class="kicker">ESCALATION READY</text>
+  <text x="774" y="368" class="mono">If persistent or refund requested, creates</text>
+  <text x="774" y="388" class="mono">Handoff brief with full diagnostic trail</text>
+</svg>
