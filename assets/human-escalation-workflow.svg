@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 380" width="1120" height="380" role="img" aria-labelledby="esc-title esc-desc">
+  <title id="esc-title">Safety Guardrails and Human Escalation Workflow</title>
+  <desc id="esc-desc">Workflow showing sensitive credential blocking via SENSITIVE_PATTERNS, escalation triggers, Handoff brief compilation, and specialist review.</desc>
+  <defs>
+    <style>
+      .bg { fill: #FAFAF8; }
+      .card { fill: #FFFFFF; stroke: #E5E5E5; stroke-width: 1.4; }
+      .card-amber { fill: #FBF5EB; stroke: #9A5B13; stroke-width: 1.4; }
+      .card-red { fill: #FBF0F0; stroke: #A63434; stroke-width: 1.4; }
+      .card-teal { fill: #EDF6F5; stroke: #318C82; stroke-width: 1.4; }
+      .kicker { font: 600 10.5px 'JetBrains Mono', monospace; fill: #203B63; letter-spacing: 0.07em; }
+      .kicker-amber { font: 600 10.5px 'JetBrains Mono', monospace; fill: #9A5B13; letter-spacing: 0.07em; }
+      .kicker-red { font: 600 10.5px 'JetBrains Mono', monospace; fill: #A63434; letter-spacing: 0.07em; }
+      .title { font: 700 17px 'Inter', sans-serif; fill: #171717; }
+      .node-title { font: 600 13px 'Inter', sans-serif; fill: #171717; }
+      .sub { font: 400 11.5px 'Inter', sans-serif; fill: #666666; }
+      .mono { font: 500 10.5px 'JetBrains Mono', monospace; fill: #333333; }
+      .flow { fill: none; stroke: #9A5B13; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 2s linear infinite; }
+      .flow-red { fill: none; stroke: #A63434; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 2s linear infinite; }
+      @keyframes dash { to { stroke-dashoffset: -22; } }
+      @media (prefers-reduced-motion: reduce) { .flow, .flow-red { animation: none; } }
+    </style>
+    <marker id="aw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#9A5B13" />
+    </marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#A63434" />
+    </marker>
+  </defs>
+
+  <rect width="1120" height="380" class="bg" />
+  <text x="40" y="38" class="kicker">SAFETY &amp; HUMAN-IN-THE-LOOP HANDOFF</text>
+  <text x="40" y="64" class="title">Secret Filtering, Fact Governance, and Structured Human Escalation</text>
+
+  <rect x="40" y="96" width="236" height="122" rx="5" class="card-red" />
+  <text x="60" y="124" class="kicker-red">GUARDRAIL 1 · SECRET FILTER</text>
+  <text x="60" y="148" class="node-title">SENSITIVE_PATTERNS</text>
+  <text x="60" y="170" class="sub">Detects card digits, api_key,</text>
+  <text x="60" y="186" class="sub">password, secret_token.</text>
+  <text x="60" y="204" class="mono">Aborts memory write immediately</text>
+
+  <rect x="308" y="96" width="236" height="122" rx="5" class="card-amber" />
+  <text x="328" y="124" class="kicker-amber">GUARDRAIL 2 · CLASSIFIER</text>
+  <text x="328" y="148" class="node-title">Escalation Trigger</text>
+  <text x="328" y="170" class="sub">Detects refund, chargeback,</text>
+  <text x="328" y="186" class="sub">unlock, manager, or manual click.</text>
+  <text x="328" y="204" class="mono">Requires human authorization</text>
+
+  <rect x="576" y="96" width="246" height="122" rx="5" class="card-amber" />
+  <text x="596" y="124" class="kicker-amber">STEP 3 · CONTEXT BUNDLE</text>
+  <text x="596" y="148" class="node-title">escalate_conversation()</text>
+  <text x="596" y="170" class="sub">Packs customer_context,</text>
+  <text x="596" y="186" class="sub">attempted_steps, severity.</text>
+  <text x="596" y="204" class="mono">Ticket -&gt; Escalated · Handoff HO-*</text>
+
+  <rect x="854" y="96" width="226" height="122" rx="5" class="card-teal" />
+  <text x="874" y="124" class="kicker">STEP 4 · HUMAN SPECIALIST</text>
+  <text x="874" y="148" class="node-title">Escalation Queue UI</text>
+  <text x="874" y="170" class="sub">Pending Handoff -&gt; Assigned</text>
+  <text x="874" y="186" class="sub">-&gt; Resolved + .md export.</text>
+  <text x="874" y="204" class="mono">Zero repeated questions</text>
+
+  <path d="M276,157 L306,157" class="flow-red" marker-end="url(#ar)" />
+  <path d="M544,157 L574,157" class="flow" marker-end="url(#aw)" />
+  <path d="M822,157 L852,157" class="flow" marker-end="url(#aw)" />
+
+  <rect x="40" y="246" width="1040" height="96" rx="5" class="card" />
+  <text x="64" y="274" class="kicker">MEMORY INTEGRITY &amp; PROVENANCE</text>
+  <text x="64" y="298" class="mono">• correct_memory_fact() &amp; version upgrades set target.superseded = True (audit trail preserved, excluded from active recall)</text>
+  <text x="64" y="320" class="mono">• MemorySource separates Confirmed Outcome &amp; Customer Statement from Agent Inference</text>
+</svg>

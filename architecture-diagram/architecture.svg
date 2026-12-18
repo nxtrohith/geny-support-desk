@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Geny Support Desk — System Architecture</title>
+  <desc id="arch-desc">Warm editorial architecture diagram showing the Streamlit UI, SupportAgentService 7-stage orchestration pipeline, Hindsight-modeled memory layer, and human handoff branch.</desc>
+  <defs>
+    <style>
+      .bg { fill: #FAFAF8; }
+      .panel { fill: #FFFFFF; stroke: #E5E5E5; stroke-width: 1.4; }
+      .panel-navy { fill: #EEF3F9; stroke: #203B63; stroke-width: 1.4; }
+      .panel-teal { fill: #EDF6F5; stroke: #318C82; stroke-width: 1.4; }
+      .panel-amber { fill: #FBF5EB; stroke: #9A5B13; stroke-width: 1.4; }
+      .panel-dashed { fill: #FAFAF8; stroke: #D4D4D0; stroke-width: 1.3; stroke-dasharray: 5 4; }
+      .title { font: 700 18px 'Inter', -apple-system, sans-serif; fill: #171717; }
+      .kicker { font: 600 10.5px 'JetBrains Mono', monospace; fill: #203B63; letter-spacing: 0.07em; }
+      .kicker-teal { font: 600 10.5px 'JetBrains Mono', monospace; fill: #318C82; letter-spacing: 0.07em; }
+      .kicker-amber { font: 600 10.5px 'JetBrains Mono', monospace; fill: #9A5B13; letter-spacing: 0.07em; }
+      .node-title { font: 600 12.5px 'Inter', sans-serif; fill: #171717; }
+      .node-sub { font: 400 11px 'Inter', sans-serif; fill: #666666; }
+      .mono { font: 500 10.5px 'JetBrains Mono', monospace; fill: #444444; }
+      .flow-navy { fill: none; stroke: #203B63; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 1.9s linear infinite; }
+      .flow-teal { fill: none; stroke: #318C82; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 1.9s linear infinite; }
+      .flow-amber { fill: none; stroke: #9A5B13; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 2.2s linear infinite; }
+      @keyframes dash { to { stroke-dashoffset: -22; } }
+      @media (prefers-reduced-motion: reduce) { .flow-navy, .flow-teal, .flow-amber { animation: none; } }
+    </style>
+    <marker id="arr-n" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#203B63" />
+    </marker>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#318C82" />
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#9A5B13" />
+    </marker>
+  </defs>
+
+  <rect width="1120" height="680" class="bg" />
+  <text x="40" y="40" class="kicker">IMPLEMENTED PROTOTYPE ARCHITECTURE · GENY-SUPPORT-DESK</text>
+  <text x="40" y="66" class="title">Decoupled Python Orchestration with Hindsight Persistent Memory</text>
+
+  <!-- Layer 1: Streamlit UI -->
+  <rect x="40" y="90" width="1040" height="114" rx="6" class="panel" />
+  <text x="64" y="116" class="kicker">1 · PRESENTATION LAYER — STREAMLIT WORKSPACE (app.py, src/ui/*)</text>
+
+  <rect x="64" y="132" width="192" height="54" rx="4" class="panel-navy" />
+  <text x="80" y="155" class="node-title">Support Chat View</text>
+  <text x="80" y="172" class="mono">src/ui/chat_view.py</text>
+
+  <rect x="272" y="132" width="192" height="54" rx="4" class="panel-teal" />
+  <text x="288" y="155" class="node-title">Memory Inspector</text>
+  <text x="288" y="172" class="mono">src/ui/memory_panel.py</text>
+
+  <rect x="480" y="132" width="192" height="54" rx="4" class="panel-navy" />
+  <text x="496" y="155" class="node-title">Memory ON/OFF Toggle</text>
+  <text x="496" y="172" class="mono">src/ui/sidebar.py</text>
+
+  <rect x="688" y="132" width="184" height="54" rx="4" class="panel-amber" />
+  <text x="704" y="155" class="node-title">Escalation Panel</text>
+  <text x="704" y="172" class="mono">escalation_panel.py</text>
+
+  <rect x="888" y="132" width="168" height="54" rx="4" class="panel" />
+  <text x="904" y="155" class="node-title">Ticket Dashboard</text>
+  <text x="904" y="172" class="mono">ticket_dashboard.py</text>
+
+  <path d="M560,204 L560,242" class="flow-navy" marker-end="url(#arr-n)" />
+  <text x="574" y="228" class="mono">AgentTurnResult · Typed Contract (src/models.py)</text>
+
+  <!-- Layer 2: Agent Workflow -->
+  <rect x="40" y="246" width="1040" height="160" rx="6" class="panel" />
+  <text x="64" y="274" class="kicker">2 · AGENT WORKFLOW — SupportAgentService.send_customer_message() (src/agent_service.py)</text>
+
+  <rect x="64" y="294" width="146" height="84" rx="4" class="panel-navy" />
+  <text x="78" y="319" class="node-title">1. Customer Msg</text>
+  <text x="78" y="337" class="node-sub">Identify customer &amp;</text>
+  <text x="78" y="353" class="node-sub">SENSITIVE_PATTERNS</text>
+
+  <rect x="234" y="294" width="146" height="84" rx="4" class="panel-navy" />
+  <text x="248" y="319" class="node-title">2. Classification</text>
+  <text x="248" y="337" class="node-sub">New, Returning,</text>
+  <text x="248" y="353" class="node-sub">Follow-up, Escalation</text>
+
+  <rect x="404" y="294" width="150" height="84" rx="4" class="panel-teal" />
+  <text x="418" y="319" class="node-title">3. Hindsight Recall</text>
+  <text x="418" y="337" class="node-sub">Score &gt;= 0.72, top 5</text>
+  <text x="418" y="353" class="node-sub">Skipped if OFF</text>
+
+  <rect x="578" y="294" width="150" height="84" rx="4" class="panel-navy" />
+  <text x="592" y="319" class="node-title">4. Context Reason</text>
+  <text x="592" y="337" class="node-sub">Skip Failed steps &amp;</text>
+  <text x="592" y="353" class="node-sub">apply env context</text>
+
+  <rect x="752" y="294" width="146" height="84" rx="4" class="panel-navy" />
+  <text x="766" y="319" class="node-title">5. Reply Gen</text>
+  <text x="766" y="337" class="node-sub">Return grounded</text>
+  <text x="766" y="353" class="node-sub">AgentTurnResult</text>
+
+  <rect x="922" y="294" width="134" height="84" rx="4" class="panel-teal" />
+  <text x="934" y="319" class="node-title">6. Memory Update</text>
+  <text x="934" y="337" class="node-sub">Write is_new facts</text>
+  <text x="934" y="353" class="node-sub">&amp; step outcome</text>
+
+  <path d="M210,336 L232,336" class="flow-navy" marker-end="url(#arr-n)" />
+  <path d="M380,336 L402,336" class="flow-navy" marker-end="url(#arr-n)" />
+  <path d="M554,336 L576,336" class="flow-teal" marker-end="url(#arr-t)" />
+  <path d="M728,336 L750,336" class="flow-navy" marker-end="url(#arr-n)" />
+  <path d="M898,336 L920,336" class="flow-teal" marker-end="url(#arr-t)" />
+
+  <path d="M479,378 L479,446" class="flow-teal" marker-end="url(#arr-t)" />
+  <path d="M989,378 L989,418 L525,418 L525,446" class="flow-teal" marker-end="url(#arr-t)" />
+  <path d="M307,378 L307,424 L820,424 L820,446" class="flow-amber" marker-end="url(#arr-a)" />
+
+  <!-- Layer 3 Left -->
+  <rect x="40" y="450" width="600" height="146" rx="6" class="panel-teal" />
+  <text x="64" y="476" class="kicker-teal">3A · PERSISTENT MEMORY LAYER — HINDSIGHT MODEL (src/mock_data.py)</text>
+  <text x="64" y="502" class="node-title">Deterministic In-Memory Store (Swappable Service Boundary)</text>
+  <text x="64" y="524" class="node-sub">• Categories: Environment · Preference · Issue History · Failed Fix · Verified Resolution · Constraint</text>
+  <text x="64" y="544" class="node-sub">• Sources: Customer Statement · Confirmed Outcome · System Data · Agent Inference</text>
+  <text x="64" y="564" class="node-sub">• Governance: superseded=True on upgrades / edits; secret writes aborted</text>
+  <text x="64" y="582" class="mono">Seeded profiles: Maya Patel (cust_maya) · Daniel Kim (cust_daniel) · Elena Rostova (cust_elena)</text>
+
+  <!-- Layer 3 Right -->
+  <rect x="664" y="450" width="416" height="146" rx="6" class="panel-amber" />
+  <text x="688" y="476" class="kicker-amber">3B · HUMAN ESCALATION PATH</text>
+  <text x="688" y="502" class="node-title">escalate_conversation() → Handoff (HO-*)</text>
+  <text x="688" y="524" class="node-sub">Triggers: Refunds, billing locks, explicit human request</text>
+  <text x="688" y="544" class="node-sub">Attaches: customer_context + attempted_steps</text>
+  <text x="688" y="564" class="node-sub">Output: Pending Handoff queue &amp; .md brief export</text>
+  <text x="688" y="582" class="mono">Human approval required before billing overrides</text>
+
+  <!-- Footer Planned Production Swap -->
+  <rect x="40" y="614" width="1040" height="44" rx="4" class="panel-dashed" />
+  <text x="64" y="641" class="mono">PLANNED PRODUCTION SWAP (Behind SupportAgentService): Live Hindsight API (retain/recall/reflect) · LLM Reasoning · FastAPI · PostgreSQL · Next.js</text>
+</svg>

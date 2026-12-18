@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 440" width="1120" height="440" role="img" aria-labelledby="life-title life-desc">
+  <title id="life-title">Hindsight Memory Lifecycle</title>
+  <desc id="life-desc">Six-stage memory lifecycle: Interaction, Retain, Store, Recall, Reason, Respond, contrasting retrieved navy memories from newly stored teal memories.</desc>
+  <defs>
+    <style>
+      .bg { fill: #FAFAF8; }
+      .card { fill: #FFFFFF; stroke: #E5E5E5; stroke-width: 1.4; }
+      .card-navy { fill: #EEF3F9; stroke: #203B63; stroke-width: 1.4; }
+      .card-teal { fill: #EDF6F5; stroke: #318C82; stroke-width: 1.4; }
+      .kicker { font: 600 10.5px 'JetBrains Mono', monospace; fill: #203B63; letter-spacing: 0.07em; }
+      .kicker-teal { font: 600 10.5px 'JetBrains Mono', monospace; fill: #318C82; letter-spacing: 0.07em; }
+      .title { font: 700 17px 'Inter', sans-serif; fill: #171717; }
+      .node-title { font: 600 13px 'Inter', sans-serif; fill: #171717; }
+      .sub { font: 400 11.5px 'Inter', sans-serif; fill: #666666; }
+      .mono { font: 500 10.5px 'JetBrains Mono', monospace; fill: #333333; }
+      .flow-navy { fill: none; stroke: #203B63; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 1.9s linear infinite; }
+      .flow-teal { fill: none; stroke: #318C82; stroke-width: 1.8; stroke-dasharray: 6 5; animation: dash 1.9s linear infinite; }
+      @keyframes dash { to { stroke-dashoffset: -22; } }
+      @media (prefers-reduced-motion: reduce) { .flow-navy, .flow-teal { animation: none; } }
+    </style>
+    <marker id="an" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#203B63" />
+    </marker>
+    <marker id="at" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,1 L10,5 L0,9 z" fill="#318C82" />
+    </marker>
+  </defs>
+
+  <rect width="1120" height="440" class="bg" />
+  <text x="40" y="38" class="kicker">HINDSIGHT MEMORY LIFECYCLE</text>
+  <text x="40" y="64" class="title">INTERACTION → RETAIN → STORE → RECALL → REASON → RESPOND</text>
+
+  <rect x="40" y="92" width="152" height="92" rx="5" class="card" />
+  <text x="56" y="118" class="kicker">01</text>
+  <text x="56" y="140" class="node-title">INTERACTION</text>
+  <text x="56" y="160" class="sub">Customer sends</text>
+  <text x="56" y="174" class="sub">support message</text>
+
+  <rect x="218" y="92" width="152" height="92" rx="5" class="card-teal" />
+  <text x="234" y="118" class="kicker-teal">02</text>
+  <text x="234" y="140" class="node-title">RETAIN</text>
+  <text x="234" y="160" class="sub">Extract durable fact</text>
+  <text x="234" y="174" class="sub">after secret screen</text>
+
+  <rect x="396" y="92" width="152" height="92" rx="5" class="card-teal" />
+  <text x="412" y="118" class="kicker-teal">03</text>
+  <text x="412" y="140" class="node-title">STORE</text>
+  <text x="412" y="160" class="sub">Persist MemoryItem</text>
+  <text x="412" y="174" class="sub">(is_new=True)</text>
+
+  <rect x="574" y="92" width="152" height="92" rx="5" class="card-navy" />
+  <text x="590" y="118" class="kicker">04</text>
+  <text x="590" y="140" class="node-title">RECALL</text>
+  <text x="590" y="160" class="sub">Score active bank</text>
+  <text x="590" y="174" class="sub">(score &gt;= 0.72)</text>
+
+  <rect x="752" y="92" width="152" height="92" rx="5" class="card-navy" />
+  <text x="768" y="118" class="kicker">05</text>
+  <text x="768" y="140" class="node-title">REASON</text>
+  <text x="768" y="160" class="sub">Skip Failed Fix &amp;</text>
+  <text x="768" y="174" class="sub">keep env context</text>
+
+  <rect x="930" y="92" width="150" height="92" rx="5" class="card" />
+  <text x="946" y="118" class="kicker">06</text>
+  <text x="946" y="140" class="node-title">RESPOND</text>
+  <text x="946" y="160" class="sub">Grounded reply +</text>
+  <text x="946" y="174" class="sub">AgentTurnResult</text>
+
+  <path d="M192,138 L216,138" class="flow-teal" marker-end="url(#at)" />
+  <path d="M370,138 L394,138" class="flow-teal" marker-end="url(#at)" />
+  <path d="M548,138 L572,138" class="flow-navy" marker-end="url(#an)" />
+  <path d="M726,138 L750,138" class="flow-navy" marker-end="url(#an)" />
+  <path d="M904,138 L928,138" class="flow-navy" marker-end="url(#an)" />
+
+  <rect x="40" y="220" width="504" height="184" rx="6" class="card-navy" />
+  <text x="64" y="248" class="kicker">RETRIEVED MEMORIES (READ BEFORE REPLY)</text>
+  <text x="64" y="274" class="node-title">Navy-Tagged Recall Context (Top 5, Score &gt;= 0.72)</text>
+  <text x="64" y="300" class="mono">[Environment · 0.97] CloudVault Desktop v4.2.1 · macOS 14.5 M3</text>
+  <text x="64" y="324" class="mono">[Failed Fix · 0.95] Clearing local upload cache did NOT resolve</text>
+  <text x="64" y="348" class="mono">[Failed Fix · 0.94] Disabling studio VPN did NOT resolve</text>
+  <text x="64" y="378" class="sub">superseded=True items excluded automatically via get_customer_memories()</text>
+
+  <rect x="576" y="220" width="504" height="184" rx="6" class="card-teal" />
+  <text x="600" y="248" class="kicker-teal">NEWLY STORED MEMORIES (WRITTEN AFTER TURN)</text>
+  <text x="600" y="274" class="node-title">Teal-Tagged Retention (is_new=True until next turn)</text>
+  <text x="600" y="300" class="mono">[Issue History · NEW] Returned for &gt;500MB upload stall; Chunked + HTTP/3</text>
+  <text x="600" y="324" class="mono">[Verified Resolution · NEW] Chunked Transfer + HTTP/3 off resolved ISS-1042</text>
+  <text x="600" y="348" class="mono">[Constraint · NEW] Escalated refund request (human approval required)</text>
+  <text x="600" y="378" class="sub">Previous is_new flags reset at start of send_customer_message()</text>
+</svg>
