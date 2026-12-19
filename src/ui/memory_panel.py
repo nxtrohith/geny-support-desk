@@ -38,6 +38,10 @@ def _resolve_displayed_memories(
     return [], [], False
 
 
+def _empty(text: str) -> None:
+    st.html(f'<div class="gsd-card-muted">{text}</div>')
+
+
 def render_memory_panel(
     service: SupportAgentService,
     customer: Customer,
@@ -46,15 +50,17 @@ def render_memory_panel(
     last_turn: Optional[AgentTurnResult],
     memory_enabled: bool,
 ) -> None:
-    """Render the clean 4-step workflow and 'What We Remember' panel."""
-    st.markdown("#### Live AI Memory Workflow")
-    st.caption("See how the assistant remembers your history so you don't repeat yourself.")
+    """Render the 4-step workflow and 'What we remember' panel."""
+    st.html(
+        '<div class="panel-title">Live memory workflow</div>'
+        '<div class="panel-sub">Watch the assistant recall, skip, reply and remember on every message.</div>'
+    )
 
     retrieved, newly_stored, turn_mem_enabled = _resolve_displayed_memories(
         service, customer, conversation, last_turn, memory_enabled
     )
 
-    steps = active_issue.resolutions if active_issue else []
+    steps = list(active_issue.resolutions) if active_issue else []
     if not steps:
         for iss in service.list_tickets(customer_id=customer.id):
             steps.extend(iss.resolutions)
@@ -62,81 +68,62 @@ def render_memory_panel(
 
     effective_mem_on = memory_enabled and (turn_mem_enabled if conversation.messages else True)
 
-    # 1. Visual 4-Step Workflow Strip
-    st.markdown(
+    # 1. Visual 4-step workflow stepper
+    st.html(
         workflow_strip_html(
             memory_enabled=effective_mem_on,
             recalled_count=len(retrieved),
             failed_count=failed_count if effective_mem_on else 0,
             saved_count=len(newly_stored),
             has_messages=bool(conversation.messages),
-        ),
-        unsafe_allow_html=True,
+        )
     )
 
-    # 2. Already Tried Steps
-    st.markdown('<div class="section-kicker">Already Tried</div>', unsafe_allow_html=True)
+    # 2. Already-tried steps
+    st.html('<div class="section-kicker" style="margin-top:0.2rem;">Already tried</div>')
     if steps:
         for step in steps:
-            st.markdown(step_row_html(step), unsafe_allow_html=True)
+            st.html(step_row_html(step))
     else:
-        st.markdown(
-            '<div class="gsd-card-muted">Nothing tried yet for this order.</div>',
-            unsafe_allow_html=True,
-        )
+        _empty("Nothing tried yet for this order. Failed fixes will appear here and won't be suggested again.")
 
-    st.markdown("<div style='height:0.25rem;'></div>", unsafe_allow_html=True)
-
-    # 3. What We Remember Tabs
+    # 3. What we remember
     all_active = service.get_customer_memories(customer.id, include_superseded=False)
+    st.html('<div class="section-kicker">What we remember</div>')
     tab_recalled, tab_new, tab_all = st.tabs(
         [
-            f"Recalled ({len(retrieved)})",
-            f"Saved Now ({len(newly_stored)})",
-            f"All ({len(all_active)})",
+            f":material/search: Recalled ({len(retrieved)})",
+            f":material/add_circle: Saved now ({len(newly_stored)})",
+            f":material/psychology: All ({len(all_active)})",
         ]
     )
 
     with tab_recalled:
         if not effective_mem_on:
-            st.markdown(
-                """
-                <div class="gsd-card-muted">
-                    <strong>Memory is OFF</strong><br/>
-                    Nothing from past chats was recalled. Flip <em>Remember my history</em> ON in the
-                    sidebar to see how the reply changes!
-                </div>
-                """,
-                unsafe_allow_html=True,
+            _empty(
+                "<strong>Memory is OFF.</strong><br/>Nothing from past chats was recalled. "
+                "Turn on <em>Remember my history</em> in the sidebar to see how the reply changes."
             )
         elif not retrieved:
-            st.markdown(
-                '<div class="gsd-card-muted">No past details needed for this reply yet.</div>',
-                unsafe_allow_html=True,
-            )
+            _empty("No past details were needed for this reply yet.")
         else:
-            if not conversation.messages:
-                st.caption("Ready to recall on your next message:")
-            else:
-                st.caption("Used to personalize the latest reply:")
+            st.caption(
+                "Ready to recall on your next message:"
+                if not conversation.messages
+                else "Used to personalize the latest reply:"
+            )
             for mem in retrieved:
-                st.markdown(memory_card_html(mem, highlight_new=False), unsafe_allow_html=True)
+                st.html(memory_card_html(mem, highlight_new=False))
 
     with tab_new:
         if not effective_mem_on:
-            st.markdown(
-                '<div class="gsd-card-muted">Saving new details is paused while Memory is OFF.</div>',
-                unsafe_allow_html=True,
-            )
+            _empty("Saving new details is paused while Memory is OFF.")
         elif not newly_stored:
-            st.markdown(
-                '<div class="gsd-card-muted">Send a message to watch new order details and outcomes get saved here.</div>',
-                unsafe_allow_html=True,
-            )
+            _empty("Send a message to watch new order details and outcomes get saved here.")
         else:
             st.caption("Saved from the latest message:")
             for mem in newly_stored:
-                st.markdown(memory_card_html(mem, highlight_new=True), unsafe_allow_html=True)
+                st.html(memory_card_html(mem, highlight_new=True))
 
     with tab_all:
         superseded = [
@@ -145,15 +132,12 @@ def render_memory_panel(
             if m.superseded
         ]
         if not all_active:
-            st.markdown(
-                '<div class="gsd-card-muted">Nothing saved yet for your account.</div>',
-                unsafe_allow_html=True,
-            )
+            _empty("Nothing saved yet for this account.")
         else:
             for mem in reversed(all_active):
-                st.markdown(memory_card_html(mem, highlight_new=mem.is_new), unsafe_allow_html=True)
+                st.html(memory_card_html(mem, highlight_new=mem.is_new))
 
-            with st.expander("Update a saved detail", expanded=False):
+            with st.expander("Update a saved detail", icon=":material/edit:", expanded=False):
                 mem_options = {m.id: f"[{m.category}] {m.content[:50]}..." for m in all_active}
                 selected_mem_id = st.selectbox(
                     "Choose detail",
@@ -168,15 +152,21 @@ def render_memory_panel(
                     height=75,
                     key=f"correct_mem_text_{customer.id}_{selected_mem_id}",
                 )
-                if st.button("Save Update", key=f"save_correction_{customer.id}"):
+                if st.button(
+                    "Save update",
+                    key=f"save_correction_{customer.id}",
+                    icon=":material/save:",
+                    type="primary",
+                ):
                     try:
-                        service.correct_memory_fact(customer.id, selected_mem_id, updated_text)
-                        st.toast("Updated! Older detail replaced.", icon="✅")
+                        with st.spinner("Updating memory..."):
+                            service.correct_memory_fact(customer.id, selected_mem_id, updated_text)
+                        st.toast("Updated. The older detail was replaced.", icon=":material/check_circle:")
                         st.rerun()
                     except AgentServiceError as exc:
-                        st.error(str(exc))
+                        st.error(str(exc), icon=":material/error:")
 
         if superseded:
-            with st.expander(f"Old / Replaced Details ({len(superseded)})", expanded=False):
+            with st.expander(f"Old / replaced details ({len(superseded)})", icon=":material/history:", expanded=False):
                 for old_mem in superseded:
                     st.caption(f"~~[{old_mem.category}] {old_mem.content}~~ ({old_mem.timestamp})")

@@ -28,34 +28,31 @@ def _handoff_to_markdown(handoff: Handoff) -> str:
 
 def render_handoff_card(handoff: Handoff, key_prefix: str = "active") -> None:
     """Render a calm, reassuring handoff summary from the shopper's perspective."""
-    steps_html = "".join(
-        f"<li style='margin-bottom:0.2rem;'>{html.escape(step)}</li>"
-        for step in handoff.attempted_steps
-    )
-    st.markdown(
+    steps_html = "".join(f"<li>{html.escape(step)}</li>" for step in handoff.attempted_steps)
+    st.html(
         f"""
         <div class="escalation-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.4rem;">
-                <div class="escalation-title">🙋 Shared With a Human Specialist</div>
+            <div class="escalation-top">
+                <div class="escalation-title">Shared with a human specialist</div>
                 <div>{status_badge(handoff.status)}</div>
             </div>
-            <div style="margin-bottom:0.4rem;"><strong>Summary sent so you don't repeat yourself:</strong> {html.escape(handoff.summary)}</div>
-            <div style="margin-bottom:0.4rem;">
+            <div class="escalation-block"><strong>Summary sent so you don't repeat yourself:</strong> {html.escape(handoff.summary)}</div>
+            <div class="escalation-block">
                 <strong>Already attached:</strong>
-                <ul style="margin:0.2rem 0 0 1.15rem;padding:0;">{steps_html}</ul>
+                <ul>{steps_html}</ul>
             </div>
             <div><strong>What happens next:</strong> {html.escape(handoff.recommended_next_action)}</div>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     st.download_button(
-        "Download My Summary (.md)",
+        "Download my summary (.md)",
         data=_handoff_to_markdown(handoff),
         file_name=f"support_summary_{handoff.issue_id}.md",
         mime="text/markdown",
-        use_container_width=True,
+        icon=":material/download:",
+        width="stretch",
         key=f"{key_prefix}_dl_{handoff.id}",
     )
 
@@ -69,4 +66,5 @@ def render_escalation_panel(
     """Show the specialist handoff card only when this order has been escalated."""
     handoff = service.get_handoff_for_issue(active_issue.id if active_issue else None)
     if handoff is not None:
+        st.html('<div class="section-kicker">Specialist handoff</div>')
         render_handoff_card(handoff, key_prefix="side")
