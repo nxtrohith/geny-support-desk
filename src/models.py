@@ -1,8 +1,8 @@
-"""Typed data models aligned with the RecallDesk / Geny Support Desk build plan.
+"""Typed data models for ShopEase Support (Geny Support Desk prototype).
 
-These dataclasses define the clean contract between the Streamlit UI and
-the AI agent / Hindsight memory backend so the mock service can be swapped
-for a real FastAPI + Hindsight + LLM implementation without rewriting UI code.
+Clean dataclasses define the contract between the Streamlit UI and the
+AI agent / persistent memory service layer so the mock backend can be
+swapped for a real Hindsight + LLM backend without rewriting UI code.
 """
 
 from __future__ import annotations
@@ -14,14 +14,14 @@ TicketStatus = Literal["Open", "Resolved", "Escalated"]
 TicketSeverity = Literal["Low", "Medium", "High", "Critical"]
 StepOutcome = Literal["Failed", "Worked", "Pending"]
 MemoryCategory = Literal[
-    "Environment",
+    "Order & Product",
     "Preference",
     "Issue History",
     "Failed Fix",
     "Verified Resolution",
     "Constraint",
 ]
-MemorySource = Literal["Customer Statement", "Confirmed Outcome", "System Data", "Agent Inference"]
+MemorySource = Literal["You shared", "Confirmed result", "Order record", "Support note"]
 RequestType = Literal["New Issue", "Returning Issue", "Follow-up", "Status Request", "Escalation"]
 HandoffStatus = Literal["Pending Handoff", "Assigned", "Resolved"]
 
@@ -31,10 +31,10 @@ class Customer:
     id: str
     display_name: str
     email: str
-    company: str
-    plan: str
-    product_version: str
-    operating_environment: str
+    company: str  # Membership tier label (e.g., "ShopEase Plus Member")
+    plan: str  # Primary order summary or membership status
+    product_version: str  # Recent product / model name
+    operating_environment: str  # Shipping city / device context
     preferences: list[str]
     created_at: str
     avatar_initials: str
@@ -75,6 +75,11 @@ class Issue:
     severity: TicketSeverity
     created_at: str
     updated_at: str
+    order_id: str = ""
+    item_name: str = ""
+    purchase_date: str = ""
+    return_window_status: str = ""
+    order_total: str = ""
     resolutions: list[ResolutionStep] = field(default_factory=list)
 
 
@@ -131,4 +136,3 @@ class AgentTurnResult:
     active_issue: Optional[Issue]
     handoff: Optional[Handoff] = None
     latency_ms: int = 0
-

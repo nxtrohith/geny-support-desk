@@ -1,9 +1,7 @@
-"""Mock AI Support Agent & Hindsight Memory Service Layer.
+"""Mock AI Shopping Assistant & Persistent Memory Service Layer (ShopEase).
 
-This module exposes the Python functions that the Streamlit frontend calls.
-To connect the real Hindsight + LLM backend later, keep the function signatures
-and return types (`src.models`) unchanged and replace the internal mock logic
-with Hindsight recall/retain calls + LLM workflow orchestration.
+Keep these function signatures and `src.models` return types unchanged when
+swapping this mock implementation for a real Hindsight + LLM backend.
 """
 
 from __future__ import annotations
@@ -13,7 +11,10 @@ import time
 from datetime import datetime
 from typing import Any, Optional
 
-from src.mock_data import build_initial_store
+from dotenv import load_dotenv
+
+from src.hindsight_adapter import HindsightCloudAdapter
+from src.llm_client import GeminiSupportLLM
 from src.models import (
     AgentTurnResult,
     Conversation,
@@ -31,27 +32,62 @@ from src.models import (
 
 
 class AgentServiceError(Exception):
-    """Raised when the agent or memory backend encounters a recoverable error."""
+    """Raised when the support assistant encounters a recoverable error."""
 
 
 SENSITIVE_PATTERNS = [
     re.compile(r"\b(?:\d[ -]*?){13,16}\b"),  # Payment card-like digits
-    re.compile(r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?token)\s*[:=]\s*\S+"),
+    re.compile(r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?token|cvv)\s*[:=]\s*\S+"),
 ]
 
 
-class SupportAgentService:
-    """Stateful mock service representing the AI Support Agent + Hindsight memory store."""
+def build_empty_store() -> dict[str, Any]:
+    """Return a completely blank store with zero pre-seeded data."""
+    return {
+        "customers": {},
+        "issues": {},
+        "memories": {},
+        "conversations": {},
+        "handoffs": {},
+        "counters": {"cust": 0, "conv": 0, "msg": 0, "mem": 0, "res": 0, "ho": 0, "issue": 0},
+    }
 
-    def __init__(self, store: Optional[dict[str, Any]] = None) -> None:
-        self._store: dict[str, Any] = store if store is not None else build_initial_store()
+
+class SupportAgentService:
+    """Support service backed by Hindsight Cloud + Gemini (starts completely blank)."""
+
+    def __init__(
+        self,
+        store: Optional[dict[str, Any]] = None,
+        hindsight_adapter: Optional[HindsightCloudAdapter] = None,
+        llm_client: Optional[GeminiSupportLLM] = None,
+    ) -> None:
+        load_dotenv()
+        self._store: dict[str, Any] = store if store is not None else build_empty_store()
+        self._hindsight = hindsight_adapter if hindsight_adapter is not None else HindsightCloudAdapter()
+        self._llm = llm_client if llm_client is not None else GeminiSupportLLM()
+
+    @property
+    def backend_status(self) -> dict[str, Any]:
+        """Lightweight status summary for UI badges."""
+        return {
+            "hindsight_live": self._hindsight.is_configured and not self._hindsight.last_error,
+            "hindsight_configured": self._hindsight.is_configured,
+            "hindsight_label": self._hindsight.status_label,
+            "hindsight_error": self._hindsight.last_error,
+            "llm_live": self._llm.is_configured and not self._llm.last_error,
+            "llm_configured": self._llm.is_configured,
+            "llm_label": self._llm.status_label,
+            "llm_error": self._llm.last_error,
+        }
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
     def _next_id(self, key: str, prefix: str) -> str:
-        self._store["counters"][key] += 1
-        return f"{prefix}-{self._store['counters'][key]}"
+        next_val = self._store["counters"].get(key, 0) + 1
+        self._store["counters"][key] = next_val
+        return f"{prefix}-{next_val}"
 
     @staticmethod
     def _now_str() -> str:
@@ -61,18 +97,88 @@ class SupportAgentService:
     # Demo Reset
     # ------------------------------------------------------------------
     def reset_demo_data(self) -> None:
-        """Restore all customers, conversations, tickets, memories, and handoffs."""
-        self._store = build_initial_store()
+        """Clear all local customers, chats, orders, memories, and handoffs."""
+        self._store = build_empty_store()
+        self._hindsight.reset_seed_cache()
 
     # ------------------------------------------------------------------
-    # Customer & Conversation Queries
+    # Shopper & Chat Queries
     # ------------------------------------------------------------------
+    def create_customer(
+        self,
+        display_name: str,
+        email: str = "",
+        product_name: str = "",
+        order_id: str = "",
+        shipping_context: str = "",
+    ) -> tuple[Customer, Conversation]:
+        """Create a real customer profile (and optional order/chat) from user input."""
+        clean_name = display_name.strip()
+        if not clean_name:
+            raise AgentServiceError("Customer name is required.")
+
+        slug = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_") or "customer"
+        cust_num = self._store["counters"]["cust"] + 1
+        self._store["counters"]["cust"] = cust_num
+        customer_id = f"cust_{slug}_{cust_num}"
+        parts = clean_name.split()
+        initials = (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
+        now = self._now_str()
+
+        clean_email = email.strip() or f"{slug}@customer.local"
+        clean_product = product_name.strip() or "General Support"
+        clean_context = shipping_context.strip() or "Not provided"
+
+        customer = Customer(
+            id=customer_id,
+            display_name=clean_name,
+            email=clean_email,
+            company="ShopEase Customer",
+            plan="Standard",
+            product_version=clean_product,
+            operating_environment=clean_context,
+            preferences=[],
+            created_at=now,
+            avatar_initials=initials,
+        )
+        self._store["customers"][customer_id] = customer
+        self._store["memories"][customer_id] = []
+
+        linked_issue_id: Optional[str] = None
+        clean_order = order_id.strip()
+        if clean_order or product_name.strip():
+            issue_id = clean_order or self._next_id("issue", "ORD")
+            issue = Issue(
+                id=issue_id,
+                customer_id=customer_id,
+                summary=f"Support request for {clean_product}",
+                product_area=clean_product,
+                status="Open",
+                severity="Medium",
+                created_at=now,
+                updated_at=now,
+                order_id=issue_id,
+                item_name=clean_product,
+                purchase_date=now[:10],
+                return_window_status="Open",
+                order_total="—",
+                resolutions=[],
+            )
+            self._store["issues"][issue_id] = issue
+            linked_issue_id = issue_id
+
+        conv = self.start_new_conversation(
+            customer_id=customer_id,
+            issue_id=linked_issue_id,
+            title="Chat 1: New Help Chat",
+        )
+        return customer, conv
     def list_customers(self) -> list[Customer]:
         return list(self._store["customers"].values())
 
     def get_customer(self, customer_id: str) -> Customer:
         if customer_id not in self._store["customers"]:
-            raise AgentServiceError(f"Unknown customer profile: {customer_id}")
+            raise AgentServiceError(f"Unknown shopper profile: {customer_id}")
         return self._store["customers"][customer_id]
 
     def get_customer_conversations(self, customer_id: str) -> list[Conversation]:
@@ -83,19 +189,18 @@ class SupportAgentService:
 
     def get_conversation(self, conversation_id: str) -> Conversation:
         if conversation_id not in self._store["conversations"]:
-            raise AgentServiceError(f"Conversation not found: {conversation_id}")
+            raise AgentServiceError(f"Chat not found: {conversation_id}")
         return self._store["conversations"][conversation_id]
 
     def start_new_conversation(
         self, customer_id: str, issue_id: Optional[str] = None, title: Optional[str] = None
     ) -> Conversation:
-        """Start a fresh support session for an existing customer (tests cross-session memory)."""
+        """Start a fresh help chat for an existing shopper (great for testing recall)."""
         self.get_customer(customer_id)
         existing_count = len(self.get_customer_conversations(customer_id))
         now = self._now_str()
         conv_id = self._next_id("conv", "CONV")
 
-        # Link to the customer's latest open/escalated issue if none explicitly provided
         linked_issue_id = issue_id
         if linked_issue_id is None:
             open_issues = [
@@ -109,7 +214,7 @@ class SupportAgentService:
         conv = Conversation(
             id=conv_id,
             customer_id=customer_id,
-            title=title or f"Session {existing_count + 1}: New Support Chat",
+            title=title or f"Chat {existing_count + 1}: New Help Chat",
             status="Active",
             started_at=now,
             updated_at=now,
@@ -133,23 +238,21 @@ class SupportAgentService:
     def get_memories_by_ids(self, customer_id: str, memory_ids: list[str]) -> list[MemoryItem]:
         id_set = set(memory_ids)
         return [
-            m
-            for m in self._store["memories"].get(customer_id, [])
-            if m.id in id_set
+            m for m in self._store["memories"].get(customer_id, []) if m.id in id_set
         ]
 
     def correct_memory_fact(
         self, customer_id: str, memory_id: str, corrected_content: str
     ) -> MemoryItem:
-        """Supersede an inaccurate or stale memory with a customer-corrected fact."""
+        """Replace a stale remembered detail with a shopper-updated fact."""
         cleaned = corrected_content.strip()
         if not cleaned:
-            raise AgentServiceError("Corrected memory fact cannot be empty.")
+            raise AgentServiceError("Updated detail cannot be empty.")
 
         memories = self._store["memories"].get(customer_id, [])
         target = next((m for m in memories if m.id == memory_id), None)
         if target is None:
-            raise AgentServiceError(f"Memory item not found: {memory_id}")
+            raise AgentServiceError(f"Saved detail not found: {memory_id}")
 
         target.superseded = True
         updated = MemoryItem(
@@ -157,7 +260,7 @@ class SupportAgentService:
             customer_id=customer_id,
             category=target.category,
             content=cleaned,
-            source="Customer Statement",
+            source="You shared",
             timestamp=self._now_str(),
             issue_id=target.issue_id,
             relevance_score=0.99,
@@ -165,10 +268,12 @@ class SupportAgentService:
             is_new=True,
         )
         memories.append(updated)
+        if self._hindsight.is_configured:
+            self._hindsight.retain_memory(customer_id, updated)
         return updated
 
     # ------------------------------------------------------------------
-    # Tickets & Handoffs
+    # Orders / Requests & Specialist Handoffs
     # ------------------------------------------------------------------
     def list_tickets(
         self, customer_id: Optional[str] = None, status: Optional[TicketStatus] = None
@@ -188,7 +293,7 @@ class SupportAgentService:
     def update_ticket_status(self, issue_id: str, new_status: TicketStatus) -> Issue:
         issue = self.get_ticket(issue_id)
         if issue is None:
-            raise AgentServiceError(f"Ticket not found: {issue_id}")
+            raise AgentServiceError(f"Request not found: {issue_id}")
         issue.status = new_status
         issue.updated_at = self._now_str()
         return issue
@@ -208,23 +313,24 @@ class SupportAgentService:
     def escalate_conversation(
         self, customer_id: str, conversation_id: str, reason: Optional[str] = None
     ) -> Handoff:
-        """Manually or automatically create a human escalation summary for an issue."""
+        """Create a human specialist handoff brief with full shopper context."""
         customer = self.get_customer(customer_id)
         conv = self.get_conversation(conversation_id)
         issue = self.get_ticket(conv.issue_id)
         now = self._now_str()
 
         if issue is None:
-            issue_id = self._next_id("iss", "ISS")
+            issue_id = self._next_id("iss", "ORD")
             issue = Issue(
                 id=issue_id,
                 customer_id=customer_id,
                 summary=conv.title,
-                product_area="General Support",
+                product_area="General Order Help",
                 status="Escalated",
                 severity="High",
                 created_at=now,
                 updated_at=now,
+                item_name=customer.product_version,
                 resolutions=[],
             )
             self._store["issues"][issue_id] = issue
@@ -242,32 +348,32 @@ class SupportAgentService:
             for step in issue.resolutions
         ]
         if not attempted_lines:
-            attempted_lines = ["Initial intake captured; no automated fix attempted yet."]
+            attempted_lines = ["Shopper reached out directly; no troubleshooting steps tried yet."]
 
         escalation_reason = (
             reason
-            or "Issue requires human specialist review, account action, or deeper engineering escalation."
+            or "Request needs a human specialist (refund exception, damaged item claim, or account review)."
         )
 
+        order_label = issue.order_id or issue.id
         handoff = Handoff(
             id=self._next_id("ho", "HO"),
             issue_id=issue.id,
             customer_id=customer_id,
             reason=escalation_reason,
-            severity="Critical" if "refund" in escalation_reason.lower() or "lock" in escalation_reason.lower() else issue.severity,
+            severity="High" if "refund" in escalation_reason.lower() else issue.severity,
             summary=(
-                f"Escalated ticket {issue.id} ({issue.summary}) for {customer.display_name} "
-                f"at {customer.company}. Relevant environment, prior troubleshooting outcomes, "
-                f"and customer constraints have been attached so the customer does not have to repeat context."
+                f"{customer.display_name} needs specialist help with {issue.item_name or customer.product_version} "
+                f"(Order {order_label}): {issue.summary}. All prior troubleshooting steps and shopper preferences "
+                f"are attached so {customer.display_name.split()[0]} won't have to repeat anything."
             ),
             customer_context=(
-                f"{customer.display_name} · {customer.plan} ({customer.company}) · "
-                f"{customer.product_version} on {customer.operating_environment}"
+                f"{customer.display_name} · {customer.company} · Order {order_label} · "
+                f"{customer.operating_environment}"
             ),
             attempted_steps=attempted_lines,
             recommended_next_action=(
-                "Review failed troubleshooting steps below, avoid repeating them, and take "
-                "authorized specialist action (billing override or engineering trace) with confirmation to customer."
+                "Skip the steps listed above and send the shopper a direct refund, replacement, or store-credit confirmation."
             ),
             status="Pending Handoff",
             created_at=now,
@@ -276,7 +382,7 @@ class SupportAgentService:
         return handoff
 
     # ------------------------------------------------------------------
-    # Core Agent Turn Orchestration (Recall -> Reason -> Respond -> Retain)
+    # Core Agent Turn Orchestration (Recall -> Skip Failed -> Reply -> Remember)
     # ------------------------------------------------------------------
     def send_customer_message(
         self,
@@ -287,28 +393,18 @@ class SupportAgentService:
         simulate_error: bool = False,
         simulate_latency_s: float = 0.35,
     ) -> AgentTurnResult:
-        """Process an incoming customer message through the support agent workflow.
-
-        Workflow stages (mirrors PDF Section 5):
-        1. Validate input & identify customer / active conversation
-        2. Classify request (New Issue, Returning Issue, Follow-up, Status Request, Escalation)
-        3. Retrieve relevant Hindsight memories (skipped when `memory_enabled=False`)
-        4. Generate grounded response (avoiding previously failed steps when memory is enabled)
-        5. Trigger human handoff if high-risk/sensitive/unresolved
-        6. Extract durable facts/outcomes & store new memories (skipped when `memory_enabled=False`)
-        """
         started = time.perf_counter()
 
         cleaned = user_message.strip()
         if not cleaned:
-            raise AgentServiceError("Please enter a customer message before sending.")
+            raise AgentServiceError("Please type a message before sending.")
 
         if simulate_error:
             if simulate_latency_s > 0:
                 time.sleep(min(simulate_latency_s, 0.25))
             raise AgentServiceError(
-                "Simulated Hindsight / LLM service timeout (HTTP 503). "
-                "Retry the request or toggle off 'Simulate Backend Error' in the sidebar."
+                "Sorry — we couldn't reach the support assistant right now (simulated error). "
+                "Please try again or turn off 'Simulate Error' in Demo Options."
             )
 
         if simulate_latency_s > 0:
@@ -318,11 +414,9 @@ class SupportAgentService:
         conv = self.get_conversation(conversation_id)
         now = self._now_str()
 
-        # Clear previous 'is_new' flags for this customer so newly stored memories stand out cleanly
         for mem in self._store["memories"].get(customer_id, []):
             mem.is_new = False
 
-        # Append customer message
         cust_msg = Message(
             id=self._next_id("msg", "MSG"),
             conversation_id=conversation_id,
@@ -333,18 +427,13 @@ class SupportAgentService:
         conv.messages.append(cust_msg)
         conv.updated_at = now
 
-        # Update generic conversation title on first customer turn
-        if len(conv.messages) == 1 and "New Support Chat" in conv.title:
-            snippet = cleaned[:44] + ("..." if len(cleaned) > 44 else "")
-            conv.title = f"Session: {snippet}"
+        if len(conv.messages) == 1 and "New Help Chat" in conv.title:
+            snippet = cleaned[:40] + ("..." if len(cleaned) > 40 else "")
+            conv.title = f"Chat: {snippet}"
 
-        # Safety / privacy redaction check
         has_sensitive = any(pat.search(cleaned) for pat in SENSITIVE_PATTERNS)
-
-        # Classify request
         classification = self._classify_request(cleaned, customer_id, conv)
 
-        # Retrieve relevant memories (only when memory_enabled is True)
         retrieved_memories: list[MemoryItem] = []
         if memory_enabled:
             retrieved_memories = self._retrieve_relevant_memories(
@@ -356,7 +445,6 @@ class SupportAgentService:
         newly_stored: list[MemoryItem] = []
         handoff: Optional[Handoff] = self.get_handoff_for_issue(conv.issue_id)
 
-        # Generate response & perform state/memory updates
         if not memory_enabled:
             reply_text, handoff = self._generate_stateless_response(
                 customer=customer,
@@ -365,7 +453,21 @@ class SupportAgentService:
                 classification=classification,
                 has_sensitive=has_sensitive,
             )
+            if self._llm.is_configured and not has_sensitive:
+                llm_reply = self._llm.draft_reply(
+                    user_message=cleaned,
+                    customer=customer,
+                    classification=classification,
+                    memory_enabled=False,
+                    retrieved_memories=[],
+                    active_issue=None,
+                    failed_steps=[],
+                    has_sensitive=False,
+                )
+                if llm_reply:
+                    reply_text = llm_reply
         else:
+            prev_handoff_id = handoff.id if handoff else None
             reply_text, newly_stored, active_issue, handoff = (
                 self._generate_memory_aware_response(
                     customer=customer,
@@ -378,6 +480,22 @@ class SupportAgentService:
                 )
             )
             attempted_steps = list(active_issue.resolutions) if active_issue else []
+            if self._llm.is_configured and not has_sensitive:
+                failed_steps = [s for s in attempted_steps if s.outcome == "Failed"]
+                handoff_created = handoff is not None and handoff.id != prev_handoff_id
+                llm_reply = self._llm.draft_reply(
+                    user_message=cleaned,
+                    customer=customer,
+                    classification=classification,
+                    memory_enabled=True,
+                    retrieved_memories=retrieved_memories,
+                    active_issue=active_issue,
+                    failed_steps=failed_steps,
+                    has_sensitive=False,
+                    handoff_created=handoff_created,
+                )
+                if llm_reply:
+                    reply_text = llm_reply
 
         assistant_msg = Message(
             id=self._next_id("msg", "MSG"),
@@ -418,18 +536,18 @@ class SupportAgentService:
             kw in lower
             for kw in (
                 "refund",
+                "money back",
                 "chargeback",
-                "cancel my",
                 "speak to a human",
                 "human agent",
+                "real person",
                 "manager",
                 "escalat",
-                "unlock",
-                "legal",
+                "complaint",
             )
         ):
             return "Escalation"
-        if any(kw in lower for kw in ("update on", "status", "any news", "eta")):
+        if any(kw in lower for kw in ("update on", "status", "any news", "where is", "heard back")):
             return "Status Request"
         if any(
             kw in lower
@@ -437,10 +555,11 @@ class SupportAgentService:
                 "worked",
                 "fixed",
                 "solved",
-                "finished cleanly",
-                "returning 202",
-                "upgraded",
-                "actually on",
+                "paired",
+                "no more water",
+                "moved to",
+                "new address",
+                "updated address",
             )
         ):
             return "Follow-up"
@@ -454,29 +573,41 @@ class SupportAgentService:
     def _retrieve_relevant_memories(
         self, customer_id: str, query: str, issue_id: Optional[str]
     ) -> list[MemoryItem]:
-        """Score and retrieve only relevant memories for the active customer."""
         all_active = self.get_customer_memories(customer_id, include_superseded=False)
+
+        if self._hindsight.is_configured:
+            self._hindsight.ensure_seeded(customer_id, all_active)
+            remote = self._hindsight.recall_memories(
+                customer_id=customer_id, query=query, issue_id=issue_id, max_results=5
+            )
+            if remote:
+                existing_ids = {m.id for m in self._store["memories"].get(customer_id, [])}
+                for item in remote:
+                    if item.id not in existing_ids:
+                        self._store["memories"].setdefault(customer_id, []).append(item)
+                        existing_ids.add(item.id)
+                return remote
+
         query_tokens = set(re.findall(r"[a-z0-9]+", query.lower()))
 
         scored: list[tuple[float, MemoryItem]] = []
         for mem in all_active:
             mem_tokens = set(re.findall(r"[a-z0-9]+", mem.content.lower()))
             overlap = len(query_tokens & mem_tokens)
-            score = 0.55
+            score = 0.56
 
-            # Boost environment, failed fixes, and matching issue memories
-            if mem.category == "Environment":
-                score += 0.25
+            if mem.category == "Order & Product":
+                score += 0.24
             if mem.category in ("Failed Fix", "Constraint"):
                 score += 0.22
             if issue_id and mem.issue_id == issue_id:
-                score += 0.15
+                score += 0.14
             if mem.category == "Verified Resolution" and any(
-                w in query.lower() for w in ("related", "export", "sso", "previous", "before")
+                w in query.lower() for w in ("before", "previous", "wifi", "again", "replace")
             ):
-                score += 0.20
+                score += 0.18
 
-            score += min(overlap * 0.06, 0.24)
+            score += min(overlap * 0.06, 0.22)
             score = round(min(score, 0.99), 2)
 
             if score >= 0.72:
@@ -487,7 +618,7 @@ class SupportAgentService:
         return [item for _, item in scored[:5]]
 
     # ------------------------------------------------------------------
-    # Stateless Response Generator (Memory Disabled Mode)
+    # Stateless Response Generator (Memory OFF Mode)
     # ------------------------------------------------------------------
     def _generate_stateless_response(
         self,
@@ -501,51 +632,51 @@ class SupportAgentService:
 
         if has_sensitive:
             return (
-                "For your security, please do not share passwords, API keys, or payment card numbers in chat. "
-                "Could you describe the issue you are seeing along with your app version and operating system?",
+                "For your safety, please don't share card numbers, CVVs, or passwords in chat. "
+                "Just tell me your order number and how I can help!",
                 None,
             )
 
         if classification == "Escalation":
             return (
-                "I cannot process refunds or billing overrides directly. Before I forward this to our billing team, "
-                "could you please provide your account email, plan tier, invoice number, and any troubleshooting "
-                "steps you have already tried?",
+                "I can't issue refunds directly without checking your order details. Could you please share "
+                "your **order number**, the **item name**, when you bought it, and **what troubleshooting steps "
+                "you've already tried**?",
                 self.get_handoff_for_issue(conv.issue_id),
             )
 
-        if "upload" in lower or "stall" in lower or "video" in lower:
+        if "earbud" in lower or "pair" in lower or "charge" in lower or "headphone" in lower or "pulsepods" in lower:
             return (
-                "I'm sorry to hear your uploads are stalling! To help troubleshoot, could you let me know:\n"
-                "1. Which version of CloudVault and operating system you are using?\n"
-                "2. Have you tried **clearing your local upload cache** and restarting the app?\n"
-                "3. Are you connected to a VPN? Try **disabling your VPN** and retrying the upload."
+                "Sorry to hear your headphones are acting up! To get started, could you share:\n"
+                "1. Your **order number** and product model?\n"
+                "2. Have you tried a **factory reset** by holding the case button for 15 seconds?\n"
+                "3. Have you tried charging with a **different USB-C cable** and wall adapter?"
             ), None
 
-        if "webhook" in lower or "timeout" in lower:
+        if "leak" in lower or "coffee" in lower or "aerobrew" in lower:
             return (
-                "Webhook timeouts are often caused by configuration or signature mismatches. "
-                "Could you confirm which region your workspace is in, and try **rotating your HMAC webhook signing secret** first?"
+                "Sorry your coffee maker is leaking! Could you share your **order number**, and have you tried "
+                "**checking the water reservoir for cracks** and running a rinse cycle?"
             ), None
 
-        if "export" in lower or "freeze" in lower or "hanging" in lower:
+        if "replace" in lower or "return" in lower:
             return (
-                "To investigate the batch export issue, please share your OS version, CloudVault app version, "
-                "file sizes, and whether you've experienced any other transfer issues recently."
+                "I'd be happy to help with a return or replacement! Please share your **order number**, "
+                "**shipping address**, and the reason for your return."
             ), None
 
-        if any(kw in lower for kw in ("worked", "fixed", "finished cleanly", "returning 202")):
+        if any(kw in lower for kw in ("worked", "fixed", "paired", "no more water")):
             return (
-                "Glad to hear that worked! Let me know if you run into any other questions today."
+                "Glad to hear that worked! Let me know if you need help with anything else today."
             ), None
 
         return (
-            "Thanks for reaching out to CloudVault Support! To get started, could you share your product version, "
-            "operating system, and what troubleshooting steps you've already tried?"
+            "Welcome to ShopEase Support! To help you out, could you share your **order number**, "
+            "the item you need help with, and what you've already tried?"
         ), None
 
     # ------------------------------------------------------------------
-    # Memory-Aware Response Generator (Hindsight Enabled Mode)
+    # Memory-Aware Response Generator (Memory ON Mode)
     # ------------------------------------------------------------------
     def _add_memory(
         self,
@@ -568,6 +699,8 @@ class SupportAgentService:
             is_new=True,
         )
         self._store["memories"].setdefault(customer_id, []).append(item)
+        if self._hindsight.is_configured:
+            self._hindsight.retain_memory(customer_id, item)
         return item
 
     def _generate_memory_aware_response(
@@ -581,6 +714,7 @@ class SupportAgentService:
         has_sensitive: bool,
     ) -> tuple[str, list[MemoryItem], Optional[Issue], Optional[Handoff]]:
         lower = user_message.lower()
+        first_name = customer.display_name.split()[0]
         now = self._now_str()
         new_memories: list[MemoryItem] = []
         handoff = self.get_handoff_for_issue(conv.issue_id)
@@ -588,74 +722,67 @@ class SupportAgentService:
         # Privacy guardrail
         if has_sensitive:
             reply = (
-                f"Thanks, {customer.display_name.split()[0]} — for your safety, I've **blocked storing sensitive "
-                "credentials/payment details** in Hindsight memory. Please share only non-sensitive error codes or "
-                "invoice numbers so we can continue securely."
+                f"Thanks, {first_name} — for your security, I **did not save** any card details or passwords "
+                f"to memory. You only ever need to share your order number or describe what happened."
             )
             return reply, new_memories, active_issue, handoff
 
-        # 1. Escalation flow (refunds, account locks, explicit human handoff)
+        # 1. Escalation flow (refund outside window, damaged claim, explicit human request)
         if classification == "Escalation":
             reason = (
-                "Customer requested billing refund / account override (requires human approval)"
-                if any(w in lower for w in ("refund", "billing", "invoice", "charge"))
-                else "High-impact or unresolved request escalated to human specialist"
+                "Shopper requested an instant refund outside standard 30-day window (specialist approval needed)"
+                if "refund" in lower or "money back" in lower
+                else "Request escalated to a human support specialist"
             )
             handoff = self.escalate_conversation(customer.id, conv.id, reason=reason)
             active_issue = self.get_ticket(conv.issue_id)
+            order_ref = active_issue.order_id if active_issue and active_issue.order_id else handoff.issue_id
             new_memories.append(
                 self._add_memory(
                     customer_id=customer.id,
                     category="Constraint",
-                    content=f"Escalated {handoff.issue_id} to human specialist: {reason}.",
-                    source="System Data",
+                    content=f"Sent Order {order_ref} to a human specialist: {reason}.",
+                    source="Order record",
                     issue_id=handoff.issue_id,
                 )
             )
             reply = (
-                f"I hear your frustration, {customer.display_name.split()[0]}. Because refunds and billing overrides "
-                f"require human approval, I've **escalated ticket {handoff.issue_id}** right away.\n\n"
-                f"I attached your full context (**{customer.product_version}** on **{customer.operating_environment}**) "
-                f"and the {len(handoff.attempted_steps)} troubleshooting step(s) you've already tried to the **Human "
-                f"Escalation Summary** so our specialist can take action immediately without asking you to repeat anything."
+                f"I totally understand, {first_name} — nobody wants to keep troubleshooting after buying a product. "
+                f"Because this refund needs quick specialist approval (outside the 30-day window), I've **connected "
+                f"your request for Order {order_ref} to a human specialist** right away.\n\n"
+                f"I attached your order info and the **{len(handoff.attempted_steps)} step(s) you already tried**, "
+                f"so you won't have to repeat anything. We'll email you at **{customer.email}** shortly!"
             )
             return reply, new_memories, active_issue, handoff
 
-        # 2. Environment / version correction (Contradiction handling)
-        version_match = re.search(r"v\d+\.\d+(?:\.\d+)?", user_message, re.IGNORECASE)
-        if any(w in lower for w in ("upgraded", "switched to", "actually on", "updated to")) and version_match:
-            new_ver = version_match.group(0).lower()
-            old_ver = customer.product_version
-            # Supersede stale Environment memory
+        # 2. Shipping address update (Contradiction / correction handling)
+        addr_match = re.search(r"moved to\s+([^.]+)", user_message, re.IGNORECASE)
+        if addr_match or any(w in lower for w in ("new address", "updated address", "changed my address")):
+            new_addr = addr_match.group(1).strip() if addr_match else user_message.strip()
+            old_addr = customer.operating_environment
             for mem in self._store["memories"].get(customer.id, []):
-                if mem.category == "Environment" and not mem.superseded:
+                if mem.category == "Order & Product" and "address" in mem.content.lower() and not mem.superseded:
                     mem.superseded = True
-            customer.product_version = re.sub(r"v\d+\.\d+(?:\.\d+)?", new_ver, customer.product_version)
-            if new_ver not in customer.product_version:
-                customer.product_version = f"{customer.product_version} ({new_ver})"
+            customer.operating_environment = new_addr
             new_memories.append(
                 self._add_memory(
                     customer_id=customer.id,
-                    category="Environment",
-                    content=(
-                        f"Updated environment: now running {customer.product_version} on "
-                        f"{customer.operating_environment} (superseded {old_ver})."
-                    ),
-                    source="Customer Statement",
+                    category="Order & Product",
+                    content=f"Updated shipping address: {new_addr} (replaced {old_addr}).",
+                    source="You shared",
                     issue_id=conv.issue_id,
                 )
             )
             reply = (
-                f"Thanks for the update, {customer.display_name.split()[0]}! I've updated your Hindsight profile "
-                f"from **{old_ver}** to **{customer.product_version}** and superseded the older version record so "
-                f"future diagnostics use your current build."
+                f"Got it, {first_name}! I've updated your saved shipping address to **{new_addr}** "
+                f"and replaced your old address (**{old_addr}**) so any future replacements go to the right place."
             )
             return reply, new_memories, active_issue, handoff
 
         # 3. Confirmed Resolution flow
         if any(
             kw in lower
-            for kw in ("worked", "fixed", "resolved", "finished cleanly", "returning 202", "solved")
+            for kw in ("worked", "fixed", "resolved", "paired", "no more water", "solved")
         ):
             if active_issue is None:
                 open_issues = self.list_tickets(customer_id=customer.id, status="Open")
@@ -664,20 +791,19 @@ class SupportAgentService:
                     conv.issue_id = active_issue.id
 
             fix_summary = (
-                "Enabled Chunked Transfer Mode and disabled HTTP/3 transport"
-                if "chunk" in lower or "http" in lower or customer.id == "cust_maya"
-                else "Switched webhook consumer to asynchronous 202 acknowledgment"
-                if "webhook" in lower or "202" in lower or customer.id == "cust_daniel"
-                else "Applied recommended troubleshooting resolution"
+                "Cleaned charging-case pins and ran Bluetooth firmware reset"
+                if any(w in lower for w in ("pin", "firmware", "earbud", "pair")) or customer.id == "cust_maya"
+                else "Reseated the silicone valve gasket under the water reservoir"
+                if any(w in lower for w in ("gasket", "valve", "water", "coffee")) or customer.id == "cust_daniel"
+                else "Confirmed suggested fix worked"
             )
 
             if active_issue:
-                # Mark pending step as Worked or append a new Worked step
                 pending = [s for s in active_issue.resolutions if s.outcome == "Pending"]
                 if pending:
                     pending[-1].outcome = "Worked"
                     pending[-1].confirmed_by = customer.display_name
-                    pending[-1].notes = f"Customer confirmed: {user_message[:120]}"
+                    pending[-1].notes = f"Confirmed by shopper: {user_message[:120]}"
                 else:
                     active_issue.resolutions.append(
                         ResolutionStep(
@@ -687,7 +813,7 @@ class SupportAgentService:
                             outcome="Worked",
                             confirmed_by=customer.display_name,
                             created_at=now,
-                            notes=f"Customer confirmed: {user_message[:120]}",
+                            notes=f"Confirmed by shopper: {user_message[:120]}",
                         )
                     )
                 active_issue.status = "Resolved"
@@ -698,139 +824,113 @@ class SupportAgentService:
                     self._add_memory(
                         customer_id=customer.id,
                         category="Verified Resolution",
-                        content=f"Confirmed fix for {active_issue.id}: {fix_summary} resolved the issue.",
-                        source="Confirmed Outcome",
+                        content=f"Fixed {active_issue.order_id or active_issue.id}: {fix_summary}.",
+                        source="Confirmed result",
                         issue_id=active_issue.id,
                     )
                 )
 
-            issue_ref = active_issue.id if active_issue else "your ticket"
+            order_ref = active_issue.order_id if active_issue and active_issue.order_id else "your order"
             reply = (
-                f"That's great news, {customer.display_name.split()[0]}! I've marked **{issue_ref}** as **Resolved** "
-                f"and stored the confirmed fix (**{fix_summary}**) in Hindsight so we can reference it immediately "
-                f"if a related issue ever comes up."
+                f"Awesome news, {first_name}! I've marked your request for **Order {order_ref}** as **Resolved** "
+                f"and remembered that **{fix_summary.lower()}** did the trick — just in case you ever need it again."
             )
             return reply, new_memories, active_issue, handoff
 
-        # 4. Returning upload issue (Maya's flagship Interaction 2)
-        if "upload" in lower or "stall" in lower or "60%" in lower:
+        # 4. Returning earbud issue (Maya's flagship Interaction 2)
+        if any(w in lower for w in ("earbud", "pair", "charge", "headphone", "pulsepods")):
             failed_steps = [
                 s.action for s in (active_issue.resolutions if active_issue else []) if s.outcome == "Failed"
             ]
             skipped_str = (
                 " and ".join(f"**{s}**" for s in failed_steps[:2])
                 if failed_steps
-                else "earlier cache/network checks"
+                else "basic reset and cable checks"
             )
             if active_issue:
-                already_has_chunked = any(
-                    "chunked" in s.action.lower() for s in active_issue.resolutions
-                )
-                if not already_has_chunked:
+                if not any("firmware" in s.action.lower() for s in active_issue.resolutions):
                     active_issue.resolutions.append(
                         ResolutionStep(
                             id=self._next_id("res", "RES"),
                             issue_id=active_issue.id,
-                            action="Enable Chunked Transfer Mode (64MB chunks) and disable HTTP/3 in Desktop v4.2.1",
+                            action="Clean charging-case gold pins and run Bluetooth firmware reset",
                             outcome="Pending",
-                            confirmed_by="AI Support Agent",
+                            confirmed_by="ShopEase Assistant",
                             created_at=now,
-                            notes="Recommended after skipping previously failed cache-clear and VPN steps.",
+                            notes="Skipped factory reset and USB-C cable checks since both already failed.",
                         )
                     )
                     active_issue.updated_at = now
 
+            order_ref = active_issue.order_id if active_issue and active_issue.order_id else "#SE-4821"
             new_memories.append(
                 self._add_memory(
                     customer_id=customer.id,
                     category="Issue History",
-                    content="Returned for persistent >500MB upload stall; moving to Chunked Transfer + HTTP/3 toggle diagnostic.",
-                    source="Agent Inference",
+                    content=f"Returned about {order_ref} left earbud; trying pin clean + Bluetooth firmware reset next.",
+                    source="Support note",
                     issue_id=active_issue.id if active_issue else None,
                 )
             )
-
             reply = (
-                f"Welcome back, {customer.display_name.split()[0]}. I remember you're on **{customer.product_version}** "
-                f"({customer.operating_environment}) and that we already ruled out {skipped_str} — so we'll skip both.\n\n"
-                f"On macOS 14.5 with v4.2.1, >500MB stalls at ~60% are commonly triggered by an HTTP/3 QUIC stream reset:\n"
-                f"1. Open **Preferences -> Network -> Advanced**.\n"
-                f"2. Toggle **Chunked Transfer Mode (64MB)** **ON** and turn **Use HTTP/3 (QUIC)** **OFF**.\n"
-                f"3. Retry one 500MB+ upload and let me know if it completes (or share any error code in `upload.log`)."
+                f"Welcome back, {first_name}! I pulled up your **PulsePods Pro (Order {order_ref})** and saw that "
+                f"you already tried {skipped_str} — so we'll **skip both**.\n\n"
+                f"Here's the one fix left that usually resolves a stubborn left earbud:\n"
+                f"1. Gently wipe the two gold charging pins inside the left slot with a dry cotton swab.\n"
+                f"2. Put both buds in the case, open the **ShopEase Audio app → Device → Firmware Reset**.\n\n"
+                f"If that doesn't bring it back to life, just say **\"replace them\"** and I'll set up a free warranty replacement right away!"
             )
             return reply, new_memories, active_issue, handoff
 
-        # 5. Related issue (Maya's Interaction 3: batch export freezing)
-        if "export" in lower or "hanging" in lower or "freeze" in lower:
-            # Create a new related issue linked to the customer
-            new_issue_id = self._next_id("iss", "ISS")
-            related_issue = Issue(
-                id=new_issue_id,
-                customer_id=customer.id,
-                summary="Batch export to shared folders hangs on macOS 14.5 Desktop v4.2.1",
-                product_area="Desktop Export & Sync",
-                status="Open",
-                severity="Medium",
-                created_at=now,
-                updated_at=now,
-                resolutions=[
+        # 5. Free replacement request
+        if "replace" in lower or "replacement" in lower or "exchange" in lower or "swap" in lower:
+            order_ref = active_issue.order_id if active_issue and active_issue.order_id else "#SE-4821"
+            if active_issue:
+                active_issue.resolutions.append(
                     ResolutionStep(
                         id=self._next_id("res", "RES"),
-                        issue_id=new_issue_id,
-                        action="Verify concurrent export worker limit (set max parallel exports to 2)",
+                        issue_id=active_issue.id,
+                        action="Prepared free warranty replacement shipment (doorstep pickup)",
                         outcome="Pending",
-                        confirmed_by="AI Support Agent",
+                        confirmed_by="ShopEase Assistant",
                         created_at=now,
-                        notes="Checking if same large-file transport bottleneck applies to shared folder exports.",
+                        notes=f"Replacement queued for {customer.operating_environment}.",
                     )
-                ],
-            )
-            self._store["issues"][new_issue_id] = related_issue
-            conv.issue_id = new_issue_id
-            active_issue = related_issue
-
-            has_verified_upload_fix = any(
-                m.category == "Verified Resolution" for m in retrieved_memories
-            )
-            prior_ref = (
-                "since disabling HTTP/3 + enabling Chunked Transfer resolved your large upload stall on **ISS-1042**, "
-                if has_verified_upload_fix
-                else "given your ongoing large-file transfer issue (**ISS-1042**) on **CloudVault Desktop v4.2.1 / macOS 14.5**, "
-            )
+                )
+                active_issue.updated_at = now
 
             new_memories.append(
                 self._add_memory(
                     customer_id=customer.id,
-                    category="Issue History",
-                    content=f"Reported related batch export hang to shared folders ({new_issue_id}) on macOS 14.5.",
-                    source="Customer Statement",
-                    issue_id=new_issue_id,
+                    category="Preference",
+                    content=f"Requested a free warranty replacement for Order {order_ref} instead of further troubleshooting.",
+                    source="You shared",
+                    issue_id=active_issue.id if active_issue else None,
                 )
             )
-
             reply = (
-                f"Good catch checking if these are connected, {customer.display_name.split()[0]}. "
-                f"I opened **{new_issue_id}** — {prior_ref}let's verify whether the same conditions apply here:\n"
-                f"1. Are the batch exports also **>500MB 4K files** going to an external shared folder?\n"
-                f"2. Under **Preferences -> Export**, try setting **Max Parallel Exports** to `2` so the shared-folder "
-                f"queue doesn't saturate the transport worker.\n\n"
-                f"If it still hangs with parallel exports set to 2, I can escalate **{new_issue_id}** with your full macOS diagnostic trail."
+                f"Of course, {first_name}! Your **{customer.product_version} (Order {order_ref})** is still covered "
+                f"under the **1-year warranty**, so a replacement is **completely free**.\n\n"
+                f"- **Ship to:** {customer.operating_environment}\n"
+                f"- **Return method:** Free doorstep pickup (matches your saved preference!)\n"
+                f"- **Estimated arrival:** 2 business days with ShopEase Plus\n\n"
+                f"Want me to confirm this replacement order, or would you prefer to speak with a specialist for a refund instead?"
             )
             return reply, new_memories, active_issue, handoff
 
-        # 6. Webhook timeout follow-up (Daniel's flow)
-        if "webhook" in lower or "timeout" in lower or "eu-west" in lower:
+        # 6. Coffee maker leak follow-up (Daniel's flow)
+        if "leak" in lower or "coffee" in lower or "aerobrew" in lower or "water" in lower:
             if active_issue:
-                if not any("async" in s.action.lower() for s in active_issue.resolutions):
+                if not any("gasket" in s.action.lower() for s in active_issue.resolutions):
                     active_issue.resolutions.append(
                         ResolutionStep(
                             id=self._next_id("res", "RES"),
                             issue_id=active_issue.id,
-                            action="Return immediate HTTP 202 Accepted and process webhook payload asynchronously",
+                            action="Pop out and reseat the silicone valve gasket under the water reservoir",
                             outcome="Pending",
-                            confirmed_by="AI Support Agent",
+                            confirmed_by="ShopEase Assistant",
                             created_at=now,
-                            notes="Skipped HMAC key rotation since RES-210 already confirmed signatures match.",
+                            notes="Skipped reservoir crack check since that already showed no cracks.",
                         )
                     )
                     active_issue.updated_at = now
@@ -838,56 +938,53 @@ class SupportAgentService:
                 self._add_memory(
                     customer_id=customer.id,
                     category="Issue History",
-                    content="EU-West production webhooks continue timing out at 10s; advised async HTTP 202 acknowledgment.",
-                    source="Agent Inference",
+                    content="AeroBrew leak still happening; next step is checking/reseating the silicone valve gasket.",
+                    source="Support note",
                     issue_id=active_issue.id if active_issue else None,
                 )
             )
             reply = (
-                f"Got it, {customer.display_name.split()[0]}. I recall your **EU-West Enterprise tenant** "
-                f"(**{customer.product_version}**) and that we already ruled out the **HMAC signing secret** on **ISS-1048**.\n\n"
-                f"Because CloudVault enforces a strict 10-second delivery SLA on EU-West webhooks:\n"
-                f"1. Have your receiver return **HTTP 202 Accepted** immediately upon enqueuing the event.\n"
-                f"2. Move downstream asset indexing to a background worker.\n\n"
-                f"Let me know if events start clearing with HTTP 202, or share a sample `X-CloudVault-Delivery-ID` if timeouts persist."
+                f"Thanks for checking back in, {first_name}. I remember you already ruled out **cracks in the water reservoir** "
+                f"on **Order #SE-4790**, so we'll skip that.\n\n"
+                f"The most common cause of a slow base leak is a slightly shifted **silicone valve gasket** under the tank:\n"
+                f"1. Lift the tank off and press the small gray ring firmly flat.\n"
+                f"2. If it looks pinched or worn, I can ship a **free replacement gasket** to **{customer.operating_environment}** "
+                f"(since you prefer replacement parts over mailing back the whole machine)."
             )
             return reply, new_memories, active_issue, handoff
 
-        # 7. Escalation status check / urgent context addition (Elena's flow)
+        # 7. Damaged desk claim status check / photo note (Elena's flow)
         if handoff is not None and (
             classification == "Status Request"
-            or any(w in lower for w in ("board", "urgent", "invoice", "access", "workspace", "hours"))
+            or any(w in lower for w in ("photo", "box", "crushed", "desk", "claim", "damaged"))
         ):
-            extra_note = f"Customer urgent update ({now}): {user_message[:140]}"
+            extra_note = f"Shopper added note ({now}): {user_message[:130]}"
             if extra_note not in handoff.attempted_steps:
                 handoff.attempted_steps.append(extra_note)
-            handoff.severity = "Critical"
-
             new_memories.append(
                 self._add_memory(
                     customer_id=customer.id,
                     category="Constraint",
-                    content=f"Urgent escalation context added to {handoff.id}: {user_message[:120]}",
-                    source="Customer Statement",
+                    content=f"Added to Order #SE-4855 claim: {user_message[:120]}",
+                    source="You shared",
                     issue_id=handoff.issue_id,
                 )
             )
-
             reply = (
-                f"I see your escalated ticket **{handoff.issue_id}** (Handoff **{handoff.id}**, Status: **{handoff.status}**) "
-                f"for **Meridian Architecture** is flagged **Critical**.\n\n"
-                f"I've appended your latest note directly to the **Human Escalation Summary** alongside invoice **#CV-9914** "
-                f"and your earlier failed iOS license refresh, so the assigned billing specialist sees your deadline immediately."
+                f"I checked your claim for **Order #SE-4855 (NordicFit Standing Desk)** — it's currently **{handoff.status}** "
+                f"with our Claims Specialist team.\n\n"
+                f"I've added your latest update directly to your case notes so you won't need to re-send it later. "
+                f"We'll keep your preference for a **partial keep-it refund** front and center and email **{customer.email}** "
+                f"as soon as the credit is approved."
             )
             return reply, new_memories, active_issue, handoff
 
-        # 8. General memory-grounded fallback for any custom prompt
-        env_snippet = f"**{customer.product_version}** on **{customer.operating_environment}**"
+        # 8. Friendly memory-grounded fallback
         failed_list = [
             s.action for s in (active_issue.resolutions if active_issue else []) if s.outcome == "Failed"
         ]
         avoid_line = (
-            f" I've noted we already tried and ruled out: {', '.join(failed_list)}."
+            f" I've noted you already tried: {', '.join(failed_list)}."
             if failed_list
             else ""
         )
@@ -895,16 +992,14 @@ class SupportAgentService:
             self._add_memory(
                 customer_id=customer.id,
                 category="Issue History",
-                content=f"Customer reported: {user_message[:130]}",
-                source="Customer Statement",
+                content=f"Shopper asked: {user_message[:130]}",
+                source="You shared",
                 issue_id=active_issue.id if active_issue else None,
             )
         )
         reply = (
-            f"Thanks for the details, {customer.display_name.split()[0]}. I have your environment on file "
-            f"({env_snippet}).{avoid_line}\n\n"
-            f"To narrow this down without repeating earlier steps, could you confirm whether this happens consistently "
-            f"across all projects or only on a specific workspace/file, and share any error code shown?"
+            f"Got it, {first_name}! I have your **{customer.product_version}** order on file.{avoid_line}\n\n"
+            f"Would you like me to walk through one more quick fix, start a **free replacement**, or connect you "
+            f"with a **human specialist**?"
         )
         return reply, new_memories, active_issue, handoff
-
