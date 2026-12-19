@@ -43,6 +43,18 @@ def _clean_env(name: str, default: str = "") -> str:
     return value
 
 
+def _with_retry(fn: Any, attempts: int = 2) -> Any:
+    """Call fn(); retry once on transient failure."""
+    last: Optional[Exception] = None
+    for _ in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    assert last is not None
+    raise last
+
+
 def _extract_score(raw_scores: Any, fallback: float = 0.88) -> float:
     if isinstance(raw_scores, dict) and raw_scores:
         numeric = [float(v) for v in raw_scores.values() if isinstance(v, (int, float))]
@@ -153,13 +165,15 @@ class HindsightCloudAdapter:
             tags.append(f"issue:{memory.issue_id}")
 
         try:
-            self._client.retain(
-                bank_id=bank_id,
-                content=memory.content,
-                context=f"ShopEase customer support ({memory.category})",
-                document_id=memory.id,
-                metadata=metadata,
-                tags=tags,
+            _with_retry(
+                lambda: self._client.retain(
+                    bank_id=bank_id,
+                    content=memory.content,
+                    context=f"ShopEase customer support ({memory.category})",
+                    document_id=memory.id,
+                    metadata=metadata,
+                    tags=tags,
+                )
             )
             self.last_error = None
             return True
@@ -180,11 +194,13 @@ class HindsightCloudAdapter:
 
         bank_id = self.bank_id_for(customer_id)
         try:
-            response = self._client.recall(
-                bank_id=bank_id,
-                query=query,
-                budget="low",
-                max_tokens=1500,
+            response = _with_retry(
+                lambda: self._client.recall(
+                    bank_id=bank_id,
+                    query=query,
+                    budget="low",
+                    max_tokens=1500,
+                )
             )
             self.last_error = None
             results = getattr(response, "results", None) or []

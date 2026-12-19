@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from datetime import datetime
 from typing import Any, Optional
 
 from dotenv import load_dotenv
 
 from src.hindsight_adapter import HindsightCloudAdapter
+from src.failed_steps import detect_failed_steps, same_step, step_key
 from src.llm_client import GeminiSupportLLM
 from src.models import (
     AgentTurnResult,
@@ -29,16 +31,11 @@ from src.models import (
     ResolutionStep,
     TicketStatus,
 )
+from src.privacy import SENSITIVE_PATTERNS, contains_sensitive  # noqa: F401
 
 
 class AgentServiceError(Exception):
     """Raised when the support assistant encounters a recoverable error."""
-
-
-SENSITIVE_PATTERNS = [
-    re.compile(r"\b(?:\d[ -]*?){13,16}\b"),  # Payment card-like digits
-    re.compile(r"(?i)(?:password|passwd|api[_-]?key|secret[_-]?token|cvv)\s*[:=]\s*\S+"),
-]
 
 
 def build_empty_store() -> dict[str, Any]:
@@ -120,7 +117,8 @@ class SupportAgentService:
         slug = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_") or "customer"
         cust_num = self._store["counters"]["cust"] + 1
         self._store["counters"]["cust"] = cust_num
-        customer_id = f"cust_{slug}_{cust_num}"
+        short_token = uuid.uuid4().hex[:6]
+        customer_id = f"cust_{slug}_{cust_num}_{short_token}"
         parts = clean_name.split()
         initials = (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
         now = self._now_str()
@@ -431,8 +429,26 @@ class SupportAgentService:
             snippet = cleaned[:40] + ("..." if len(cleaned) > 40 else "")
             conv.title = f"Chat: {snippet}"
 
-        has_sensitive = any(pat.search(cleaned) for pat in SENSITIVE_PATTERNS)
-        classification = self._classify_request(cleaned, customer_id, conv)
+        has_sensitive = contains_sensitive(cleaned)
+
+        analysis: Optional[dict[str, Any]] = None
+        if memory_enabled and not has_sensitive and self._llm.is_configured and hasattr(
+            self._llm, "analyze_turn"
+        ):
+            known_issue = self.get_ticket(conv.issue_id)
+            analysis = self._llm.analyze_turn(
+                cleaned,
+                customer,
+                known_issue,
+                list(known_issue.resolutions) if known_issue else [],
+                conv.messages[:-1],
+            )
+
+        classification = (
+            analysis["intent"]
+            if analysis and analysis.get("intent")
+            else self._classify_request(cleaned, customer_id, conv)
+        )
 
         retrieved_memories: list[MemoryItem] = []
         if memory_enabled:
@@ -463,6 +479,7 @@ class SupportAgentService:
                     active_issue=None,
                     failed_steps=[],
                     has_sensitive=False,
+                    previous_messages=[],
                 )
                 if llm_reply:
                     reply_text = llm_reply
@@ -477,6 +494,7 @@ class SupportAgentService:
                     retrieved_memories=retrieved_memories,
                     active_issue=active_issue,
                     has_sensitive=has_sensitive,
+                    analysis=analysis,
                 )
             )
             attempted_steps = list(active_issue.resolutions) if active_issue else []
@@ -493,6 +511,7 @@ class SupportAgentService:
                     failed_steps=failed_steps,
                     has_sensitive=False,
                     handoff_created=handoff_created,
+                    previous_messages=conv.messages[:-1],
                 )
                 if llm_reply:
                     reply_text = llm_reply
@@ -570,6 +589,22 @@ class SupportAgentService:
             return "Returning Issue"
         return "New Issue"
 
+    @staticmethod
+    def _with_failed_fixes(
+        recalled: list[MemoryItem], local: list[MemoryItem], issue_id: Optional[str]
+    ) -> list[MemoryItem]:
+        """Guarantee failed fixes for this issue are recalled (and listed first)."""
+        merged = list(recalled)
+        for mem in local:
+            if mem.category != "Failed Fix" or mem.superseded:
+                continue
+            if issue_id and mem.issue_id not in (None, issue_id):
+                continue
+            if not any(m.id == mem.id or m.content == mem.content for m in merged):
+                merged.append(mem)
+        merged.sort(key=lambda m: 0 if m.category == "Failed Fix" else 1)
+        return merged[:8]
+
     def _retrieve_relevant_memories(
         self, customer_id: str, query: str, issue_id: Optional[str]
     ) -> list[MemoryItem]:
@@ -586,7 +621,7 @@ class SupportAgentService:
                     if item.id not in existing_ids:
                         self._store["memories"].setdefault(customer_id, []).append(item)
                         existing_ids.add(item.id)
-                return remote
+                return self._with_failed_fixes(remote, all_active, issue_id)
 
         query_tokens = set(re.findall(r"[a-z0-9]+", query.lower()))
 
@@ -615,7 +650,7 @@ class SupportAgentService:
                 scored.append((score, mem))
 
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [item for _, item in scored[:5]]
+        return self._with_failed_fixes([item for _, item in scored[:5]], all_active, issue_id)
 
     # ------------------------------------------------------------------
     # Stateless Response Generator (Memory OFF Mode)
@@ -644,20 +679,6 @@ class SupportAgentService:
                 "you've already tried**?",
                 self.get_handoff_for_issue(conv.issue_id),
             )
-
-        if "earbud" in lower or "pair" in lower or "charge" in lower or "headphone" in lower or "pulsepods" in lower:
-            return (
-                "Sorry to hear your headphones are acting up! To get started, could you share:\n"
-                "1. Your **order number** and product model?\n"
-                "2. Have you tried a **factory reset** by holding the case button for 15 seconds?\n"
-                "3. Have you tried charging with a **different USB-C cable** and wall adapter?"
-            ), None
-
-        if "leak" in lower or "coffee" in lower or "aerobrew" in lower:
-            return (
-                "Sorry your coffee maker is leaking! Could you share your **order number**, and have you tried "
-                "**checking the water reservoir for cracks** and running a rinse cycle?"
-            ), None
 
         if "replace" in lower or "return" in lower:
             return (
@@ -703,6 +724,74 @@ class SupportAgentService:
             self._hindsight.retain_memory(customer_id, item)
         return item
 
+    def _record_failed_attempts(
+        self,
+        customer: Customer,
+        conv: Conversation,
+        detected: list[tuple[str, Optional[str], str]],
+        active_issue: Optional[Issue],
+    ) -> list[MemoryItem]:
+        """Detect troubleshooting steps the shopper says did NOT work and persist them.
+
+        Creates/updates a ``ResolutionStep`` with ``outcome="Failed"`` on the active
+        issue and retains a compact ``Failed Fix`` memory per step (deduplicated).
+        """
+        if not detected:
+            return []
+
+        now = self._now_str()
+        order_ref = (
+            active_issue.order_id or active_issue.id if active_issue else "this order"
+        )
+        stored: list[MemoryItem] = []
+        failed_memories = [
+            m
+            for m in self._store["memories"].get(customer.id, [])
+            if m.category == "Failed Fix" and not m.superseded
+        ]
+
+        for action, key, sentence in detected:
+            already_known = any(
+                action.lower() in m.content.lower()
+                or (key is not None and step_key(m.content) == key)
+                for m in failed_memories
+            )
+            if active_issue is not None:
+                existing = next(
+                    (s for s in active_issue.resolutions if same_step(s.action, action)),
+                    None,
+                )
+                if existing is not None:
+                    already_known = already_known or existing.outcome == "Failed"
+                    existing.outcome = "Failed"
+                    existing.notes = f"Reported by shopper: {sentence[:120]}"
+                else:
+                    active_issue.resolutions.append(
+                        ResolutionStep(
+                            id=self._next_id("res", "RES"),
+                            issue_id=active_issue.id,
+                            action=action,
+                            outcome="Failed",
+                            confirmed_by=customer.display_name,
+                            created_at=now,
+                            notes=f"Reported by shopper: {sentence[:120]}",
+                        )
+                    )
+                active_issue.updated_at = now
+
+            if already_known:
+                continue
+            item = self._add_memory(
+                customer_id=customer.id,
+                category="Failed Fix",
+                content=f"Already tried on {order_ref} and it did NOT work: {action}.",
+                source="You shared",
+                issue_id=active_issue.id if active_issue else conv.issue_id,
+            )
+            failed_memories.append(item)
+            stored.append(item)
+        return stored
+
     def _generate_memory_aware_response(
         self,
         customer: Customer,
@@ -712,6 +801,44 @@ class SupportAgentService:
         retrieved_memories: list[MemoryItem],
         active_issue: Optional[Issue],
         has_sensitive: bool,
+        analysis: Optional[dict[str, Any]] = None,
+    ) -> tuple[str, list[MemoryItem], Optional[Issue], Optional[Handoff]]:
+        failed_memories: list[MemoryItem] = []
+        detected: list[tuple[str, Optional[str], str]] = []
+        if not has_sensitive:
+            detected = list(detect_failed_steps(user_message))
+            for label in (analysis or {}).get("failed_steps", []):
+                if not contains_sensitive(label) and not any(
+                    same_step(label, d[0]) for d in detected
+                ):
+                    detected.append((label, step_key(label), user_message))
+            failed_memories = self._record_failed_attempts(
+                customer, conv, detected, active_issue
+            )
+        reply, new_memories, active_issue, handoff = self._route_memory_response(
+            customer=customer,
+            conv=conv,
+            user_message=user_message,
+            classification=classification,
+            retrieved_memories=retrieved_memories,
+            active_issue=active_issue,
+            has_sensitive=has_sensitive,
+            reported_failure=bool(detected),
+            analysis=analysis,
+        )
+        return reply, failed_memories + new_memories, active_issue, handoff
+
+    def _route_memory_response(
+        self,
+        customer: Customer,
+        conv: Conversation,
+        user_message: str,
+        classification: RequestType,
+        retrieved_memories: list[MemoryItem],
+        active_issue: Optional[Issue],
+        has_sensitive: bool,
+        reported_failure: bool = False,
+        analysis: Optional[dict[str, Any]] = None,
     ) -> tuple[str, list[MemoryItem], Optional[Issue], Optional[Handoff]]:
         lower = user_message.lower()
         first_name = customer.display_name.split()[0]
@@ -780,10 +907,12 @@ class SupportAgentService:
             return reply, new_memories, active_issue, handoff
 
         # 3. Confirmed Resolution flow
-        if any(
+        keyword_resolved = any(
             kw in lower
             for kw in ("worked", "fixed", "resolved", "paired", "no more water", "solved")
-        ):
+        )
+        is_resolved = bool(analysis["resolved"]) if analysis is not None else keyword_resolved
+        if not reported_failure and is_resolved:
             if active_issue is None:
                 open_issues = self.list_tickets(customer_id=customer.id, status="Open")
                 if open_issues:
@@ -792,9 +921,9 @@ class SupportAgentService:
 
             fix_summary = (
                 "Cleaned charging-case pins and ran Bluetooth firmware reset"
-                if any(w in lower for w in ("pin", "firmware", "earbud", "pair")) or customer.id == "cust_maya"
+                if any(w in lower for w in ("pin", "firmware", "earbud", "pair"))
                 else "Reseated the silicone valve gasket under the water reservoir"
-                if any(w in lower for w in ("gasket", "valve", "water", "coffee")) or customer.id == "cust_daniel"
+                if any(w in lower for w in ("gasket", "valve", "water", "coffee"))
                 else "Confirmed suggested fix worked"
             )
 
@@ -837,54 +966,9 @@ class SupportAgentService:
             )
             return reply, new_memories, active_issue, handoff
 
-        # 4. Returning earbud issue (Maya's flagship Interaction 2)
-        if any(w in lower for w in ("earbud", "pair", "charge", "headphone", "pulsepods")):
-            failed_steps = [
-                s.action for s in (active_issue.resolutions if active_issue else []) if s.outcome == "Failed"
-            ]
-            skipped_str = (
-                " and ".join(f"**{s}**" for s in failed_steps[:2])
-                if failed_steps
-                else "basic reset and cable checks"
-            )
-            if active_issue:
-                if not any("firmware" in s.action.lower() for s in active_issue.resolutions):
-                    active_issue.resolutions.append(
-                        ResolutionStep(
-                            id=self._next_id("res", "RES"),
-                            issue_id=active_issue.id,
-                            action="Clean charging-case gold pins and run Bluetooth firmware reset",
-                            outcome="Pending",
-                            confirmed_by="ShopEase Assistant",
-                            created_at=now,
-                            notes="Skipped factory reset and USB-C cable checks since both already failed.",
-                        )
-                    )
-                    active_issue.updated_at = now
-
-            order_ref = active_issue.order_id if active_issue and active_issue.order_id else "#SE-4821"
-            new_memories.append(
-                self._add_memory(
-                    customer_id=customer.id,
-                    category="Issue History",
-                    content=f"Returned about {order_ref} left earbud; trying pin clean + Bluetooth firmware reset next.",
-                    source="Support note",
-                    issue_id=active_issue.id if active_issue else None,
-                )
-            )
-            reply = (
-                f"Welcome back, {first_name}! I pulled up your **PulsePods Pro (Order {order_ref})** and saw that "
-                f"you already tried {skipped_str} — so we'll **skip both**.\n\n"
-                f"Here's the one fix left that usually resolves a stubborn left earbud:\n"
-                f"1. Gently wipe the two gold charging pins inside the left slot with a dry cotton swab.\n"
-                f"2. Put both buds in the case, open the **ShopEase Audio app → Device → Firmware Reset**.\n\n"
-                f"If that doesn't bring it back to life, just say **\"replace them\"** and I'll set up a free warranty replacement right away!"
-            )
-            return reply, new_memories, active_issue, handoff
-
         # 5. Free replacement request
         if "replace" in lower or "replacement" in lower or "exchange" in lower or "swap" in lower:
-            order_ref = active_issue.order_id if active_issue and active_issue.order_id else "#SE-4821"
+            order_ref = active_issue.order_id if active_issue and active_issue.order_id else "your order"
             if active_issue:
                 active_issue.resolutions.append(
                     ResolutionStep(
@@ -918,46 +1002,84 @@ class SupportAgentService:
             )
             return reply, new_memories, active_issue, handoff
 
-        # 6. Coffee maker leak follow-up (Daniel's flow)
-        if "leak" in lower or "coffee" in lower or "aerobrew" in lower or "water" in lower:
-            if active_issue:
-                if not any("gasket" in s.action.lower() for s in active_issue.resolutions):
-                    active_issue.resolutions.append(
-                        ResolutionStep(
-                            id=self._next_id("res", "RES"),
-                            issue_id=active_issue.id,
-                            action="Pop out and reseat the silicone valve gasket under the water reservoir",
-                            outcome="Pending",
-                            confirmed_by="ShopEase Assistant",
-                            created_at=now,
-                            notes="Skipped reservoir crack check since that already showed no cracks.",
+        # 4. Ongoing product issue: plan the next step in real time, skipping failed ones
+        if any(
+            w in lower
+            for w in ("earbud", "pair", "charge", "headphone", "pulsepods", "leak", "coffee", "water")
+        ) or reported_failure:
+            failed_steps = [
+                s for s in (active_issue.resolutions if active_issue else []) if s.outcome == "Failed"
+            ]
+
+            next_step: Optional[str] = None
+            if self._llm.is_configured and hasattr(self._llm, "suggest_next_step"):
+                candidate = self._llm.suggest_next_step(
+                    user_message, customer, active_issue, failed_steps, retrieved_memories
+                )
+                if (
+                    candidate
+                    and not any(same_step(candidate, s.action) for s in failed_steps)
+                    and not contains_sensitive(candidate)
+                ):
+                    next_step = candidate
+
+            if next_step and active_issue and not any(
+                s.action.lower() == next_step.lower() for s in active_issue.resolutions
+            ):
+                active_issue.resolutions.append(
+                    ResolutionStep(
+                        id=self._next_id("res", "RES"),
+                        issue_id=active_issue.id,
+                        action=next_step,
+                        outcome="Pending",
+                        confirmed_by="ShopEase Assistant",
+                        created_at=now,
+                        notes="Suggested after skipping steps that already failed.",
+                    )
+                )
+                active_issue.updated_at = now
+
+            if next_step or failed_steps:
+                order_ref = active_issue.order_id if active_issue and active_issue.order_id else "your order"
+                if next_step or failed_steps:
+                    summary = f"{customer.product_version} issue ongoing on {order_ref}"
+                    if failed_steps:
+                        summary += "; failed so far: " + ", ".join(s.action for s in failed_steps)
+                    if next_step:
+                        summary += f"; trying next: {next_step}"
+                    new_memories.append(
+                        self._add_memory(
+                            customer_id=customer.id,
+                            category="Issue History",
+                            content=summary + ".",
+                            source="Support note",
+                            issue_id=active_issue.id if active_issue else None,
                         )
                     )
-                    active_issue.updated_at = now
-            new_memories.append(
-                self._add_memory(
-                    customer_id=customer.id,
-                    category="Issue History",
-                    content="AeroBrew leak still happening; next step is checking/reseating the silicone valve gasket.",
-                    source="Support note",
-                    issue_id=active_issue.id if active_issue else None,
-                )
-            )
-            reply = (
-                f"Thanks for checking back in, {first_name}. I remember you already ruled out **cracks in the water reservoir** "
-                f"on **Order #SE-4790**, so we'll skip that.\n\n"
-                f"The most common cause of a slow base leak is a slightly shifted **silicone valve gasket** under the tank:\n"
-                f"1. Lift the tank off and press the small gray ring firmly flat.\n"
-                f"2. If it looks pinched or worn, I can ship a **free replacement gasket** to **{customer.operating_environment}** "
-                f"(since you prefer replacement parts over mailing back the whole machine)."
-            )
-            return reply, new_memories, active_issue, handoff
 
-        # 7. Damaged desk claim status check / photo note (Elena's flow)
+                skipped = (
+                    f" I can see you already tried {' and '.join(f'**{s.action}**' for s in failed_steps[:3])}, "
+                    f"so we'll **skip** that."
+                    if failed_steps
+                    else ""
+                )
+                if next_step:
+                    tail = f"\n\nLet's try this next: **{next_step}**."
+                else:
+                    tail = ""
+                reply = (
+                    f"Welcome back, {first_name}! I pulled up your **{customer.product_version} (Order {order_ref})**."
+                    f"{skipped}{tail}\n\n"
+                    f"If that doesn't help, I can set up a **free replacement** or connect you with a **human specialist**."
+                )
+                return reply, new_memories, active_issue, handoff
+
+        # 7. Existing escalated claim status check / note update
         if handoff is not None and (
             classification == "Status Request"
-            or any(w in lower for w in ("photo", "box", "crushed", "desk", "claim", "damaged"))
+            or any(w in lower for w in ("photo", "box", "crushed", "claim", "damaged"))
         ):
+            order_ref = active_issue.order_id if active_issue and active_issue.order_id else handoff.issue_id
             extra_note = f"Shopper added note ({now}): {user_message[:130]}"
             if extra_note not in handoff.attempted_steps:
                 handoff.attempted_steps.append(extra_note)
@@ -965,21 +1087,20 @@ class SupportAgentService:
                 self._add_memory(
                     customer_id=customer.id,
                     category="Constraint",
-                    content=f"Added to Order #SE-4855 claim: {user_message[:120]}",
+                    content=f"Added to Order {order_ref} claim: {user_message[:120]}",
                     source="You shared",
                     issue_id=handoff.issue_id,
                 )
             )
             reply = (
-                f"I checked your claim for **Order #SE-4855 (NordicFit Standing Desk)** — it's currently **{handoff.status}** "
+                f"I checked your claim for **Order {order_ref} ({customer.product_version})** — it's currently **{handoff.status}** "
                 f"with our Claims Specialist team.\n\n"
                 f"I've added your latest update directly to your case notes so you won't need to re-send it later. "
-                f"We'll keep your preference for a **partial keep-it refund** front and center and email **{customer.email}** "
-                f"as soon as the credit is approved."
+                f"We'll email **{customer.email}** as soon as there's an update."
             )
             return reply, new_memories, active_issue, handoff
 
-        # 8. Friendly memory-grounded fallback
+        # 8. Friendly memory-grounded fallback + LLM durable fact extraction
         failed_list = [
             s.action for s in (active_issue.resolutions if active_issue else []) if s.outcome == "Failed"
         ]
@@ -988,15 +1109,29 @@ class SupportAgentService:
             if failed_list
             else ""
         )
-        new_memories.append(
-            self._add_memory(
-                customer_id=customer.id,
-                category="Issue History",
-                content=f"Shopper asked: {user_message[:130]}",
-                source="You shared",
-                issue_id=active_issue.id if active_issue else None,
+        extracted_fact: Optional[str] = None
+        use_llm_extract = self._llm.is_configured and hasattr(self._llm, "extract_durable_fact")
+        if analysis is not None:
+            candidate = analysis.get("durable_fact")
+            if candidate and not contains_sensitive(candidate):
+                extracted_fact = candidate
+        elif use_llm_extract:
+            candidate = self._llm.extract_durable_fact(user_message, customer)
+            if candidate and not contains_sensitive(candidate):
+                extracted_fact = candidate
+        else:
+            extracted_fact = f"Shopper asked: {user_message[:130]}"
+
+        if extracted_fact:
+            new_memories.append(
+                self._add_memory(
+                    customer_id=customer.id,
+                    category="Issue History",
+                    content=extracted_fact,
+                    source="You shared",
+                    issue_id=active_issue.id if active_issue else None,
+                )
             )
-        )
         reply = (
             f"Got it, {first_name}! I have your **{customer.product_version}** order on file.{avoid_line}\n\n"
             f"Would you like me to walk through one more quick fix, start a **free replacement**, or connect you "

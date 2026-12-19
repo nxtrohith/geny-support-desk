@@ -17,3 +17,7 @@ env/
 .DS_Store
 Thumbs.db
 
+
+# Local AI-tool folders
+.agents/
+.claude/

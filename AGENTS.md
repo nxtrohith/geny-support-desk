@@ -33,6 +33,8 @@ r:\geny-support-desk\
 │   ├── hindsight_adapter.py    # Hindsight Cloud adapter (per-customer bank_id, graceful fallback)
 │   ├── llm_client.py           # Google Gemini client (grounded Memory ON vs stateless OFF replies)
 │   ├── agent_service.py        # SupportAgentService (orchestrates Hindsight + Gemini + fallback)
+│   ├── failed_steps.py         # Failed-step detection (regex fallback) + fuzzy step dedupe
+│   ├── privacy.py              # contains_sensitive(): Luhn card check + credential patterns
 │   └── ui/
 │       ├── sidebar.py          # Shopper switcher, Memory ON/OFF toggle, chats, demo reset
 │       ├── chat_view.py        # Chat timeline + Quick Demo Prompts + input
@@ -41,7 +43,8 @@ r:\geny-support-desk\
 │       ├── ticket_dashboard.py # "My Orders & Requests" tab
 │       └── styles.py           # Custom CSS & HTML helpers
 └── tests/
-    └── test_agent_service.py   # 8 unit + AppTest smoke tests
+    ├── test_agent_service.py   # unit + AppTest smoke tests
+    └── test_live_integration.py # live Hindsight+Gemini round-trip (RUN_LIVE=1)
 ```
 
 *(Note: `README.md` still references an older "CloudVault Studio" SaaS upload draft. The actual app, mock data, and tests are **ShopEase Help Center** — e-commerce product support, returns, replacements, and refunds. `architecture-diagram/`, `article-page/`, `article.md`, and `assets/` are supporting visual/article materials, not runtime app code.)*
